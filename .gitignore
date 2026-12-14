@@ -1,0 +1,3 @@
+build/
+__pycache__/
+docker/NativeOS-*.sh

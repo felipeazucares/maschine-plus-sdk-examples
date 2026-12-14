@@ -1,0 +1,31 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "maschine-plus",
+      "displayName": "Maschine+ (cross build with the Maschine+ SDK)",
+      "description": "Needs the SDK environment: . <sdk dir>/environment-setup-*",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/maschine-plus",
+      "toolchainFile": "$env{OECORE_NATIVE_SYSROOT}/usr/share/cmake/OEToolchainConfig.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "host",
+      "displayName": "The build machine itself",
+      "description": "For the tests and the tools, with the machine's own compiler",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/host",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "maschine-plus", "configurePreset": "maschine-plus" },
+    { "name": "host", "configurePreset": "host" }
+  ],
+  "testPresets": [
+    { "name": "maschine-plus", "configurePreset": "maschine-plus", "output": { "outputOnFailure": true } },
+    { "name": "host", "configurePreset": "host", "output": { "outputOnFailure": true } }
+  ]
+}
