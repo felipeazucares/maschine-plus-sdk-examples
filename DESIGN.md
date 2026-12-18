@@ -1,0 +1,83 @@
+# Pac-Midi specification
+
+Dec 18, 2026 · @Phil
+
+## Overview
+
+Pac-Midi turns each note Maschine+ sends into a Bank Select and Program Change message for external MIDI gear, over ALSA to DIN or USB. It lives in `plugins/pacmidi` of the maschine-plus-sdk-examples repo, built the same way as the Zacken and Spur examples (`lab_add_plugin()`, `ParamEffect`). Unlike Zacken (an instrument) and Spur (an effect), Pac-Midi outputs silence: it is a MIDI utility that drives an external synth’s bank and program changes from the notes it receives, with the note number treated as the program number and velocity ignored.
+
+## Parameters
+
+Seven parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no editor).
+
+| Parameter | Range | Default | What it does |
+| --- | --- | --- | --- |
+| Channel | 1–16 | 1 | MIDI channel for every outgoing message |
+| Bank | Off, 1–128 | 1 | Bank Select MSB: sends CC#0 = value − 1; Off sends no Bank Select |
+| Bank LSB | Off, 0–127 | Off | Bank Select LSB: sends CC#32 = value − 1; Off sends none |
+| Output | DIN, USB | DIN | Which ALSA sequencer port the messages go to |
+| Last PC | 0–127, read-only | – | Last Program Change number sent; reported back to the host display |
+| Min Gap | Off, 10, 20, 50, 100, 200, 500, 1000 ms | 100 ms | Minimum spacing between program changes; a note that arrives sooner is held and replaces any note already held |
+| Change Only | Off, On | On | Suppresses a resend when output, channel, bank and program all match the last message sent |
+
+Channel sets which device and part hears the messages; Bank and Bank LSB set which bank a Program Change’s number is read within on that device.
+
+## MIDI message mapping
+
+Each note becomes up to three messages, always in this order:
+
+1. Bank Select (CC#0 = Bank − 1) — sent only if Bank is not Off.
+2. Bank Select LSB (CC#32 = Bank LSB − 1) — sent only if Bank LSB is not Off.
+3. Program Change (value = the note’s pitch) — always sent.
+
+Example: a MiniFreak’s bank 4 is CC#0 = 3, so Bank knob = 4 sends CC#0 = 3; a note at pitch 127 then sends Program Change 127.
+
+Consecutive messages of one note are spaced by a fixed gap (coded as 2 ms, `kMessageGapNs`) so a synth does not drop a Program Change arriving in the same instant as its Bank Select — see Known limitations for the measured gap.
+
+## Timing and repeat behavior
+
+The `Pacer` class (`PacMidiMap.h`) decides, per note, whether to send now, hold, or skip — counted in audio samples, not wall-clock time.
+
+**Min Gap** sets the minimum spacing between sends. A note that arrives sooner than the gap after the last send is held rather than dropped; if another note arrives while one is already held, the newer note replaces the older one, so a fast run of notes ends on its last note, not its first. A held note is sent once the gap elapses, checked at the top of each audio block (`takeDue()`).
+
+**Change Only**, when On, suppresses a send whose `Key` — output, channel, bank, bank LSB and program — is identical to the last message actually sent; a genuinely new program (a different note, or the same note after the bank changed) always sends.
+
+## Output routing
+
+| Output | ALSA destination | Fallback |
+| --- | --- | --- |
+| DIN | Maschine+’s own DIN MIDI port (client “Maschine Plus”) | none — it is the device’s only DIN port |
+| USB | The first USB MIDI device on the Maschine’s host port | “USB MAS+”: the Maschine’s own link to a connected computer, when no host-port device is present |
+
+Ports are looked up by name, not client number (client numbers can change between boots). The lookup is cached: once a destination is found it is reused, and a missing destination is retried at most once a second (`retryGap()`) rather than walking every ALSA client on every note — so an unplugged USB cable costs one failed lookup a second, not one per note.
+
+## State persistence
+
+Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. The seven parameter values are written in their table order; new parameters are meant to be added at the end of `PacMidiMap.h`’s parameter enum, so that a project saved by an older build still loads correctly in a newer one.
+
+## Build, debug logging and test
+
+Builds the same way as Zacken and Spur: `cmake --preset maschine-plus && cmake --build --preset maschine-plus`, or the Docker flow (`docker build -t maschine-plus-sdk docker` then `docker run --rm -v "$PWD":/src maschine-plus-sdk`), producing `plugins/pacmidi/*.vst3` under `build/*/VST3/Release`.
+
+A CMake option, `PACMIDI_DEBUG_LOG` (off by default), compiles in logging of every ALSA client and port, and every message sent, to `/run/media/mmcblk0p1/pacmidi.log` on the device’s SD card — used to confirm DIN and USB port names on a real Maschine+. Enable it with `-DPACMIDI_DEBUG_LOG=ON`.
+
+`tests/pacmidi_tests.cpp` tests `PacMidiMap.h`’s pure logic — parameter stepping and `messagesFor()` — with no ALSA or VST3 SDK dependency, run with `ctest --preset maschine-plus` alongside `common_tests`.
+
+## Known limitations and open issues
+
+From `PROGRESS.md`. Nothing is mid-flight — these are the items still open after the verified work (Docker build, VST3 validator, `ctest`, on-device load, DIN and USB output confirmed on a real MiniFreak and Mac).
+
+| Issue | Status | Note |
+| --- | --- | --- |
+| MiniFreak bank 4 (CC#0 = 3) | Untested | Inferred from the mapping, not tested on hardware |
+| USB to a MiniFreak on the M+ USB host port | Untested | No host-port device seen yet |
+| Bank Select→PC gap measures \~200 ms | Open | Coded gap is 2 ms (`kMessageGapNs`); the mismatch is not understood |
+| Debug-build hang during fast live play | Open | `logSend()`/`dumpClient()` do blocking file I/O (`fopen`/`fprintf`/`fclose` to the SD card) from `process()`, the real-time audio callback — a likely cause, not yet fixed or confirmed |
+| Lua Custom Resources showing PC numbers instead of note names | Open | Not checked |
+| Reading patch names from the MiniFreak, VE-500, G11 | Open | Each needs its own proprietary USB protocol |
+| Copyright header says “inMusic NI GmbH” | Unconfirmed | Copied from the repo template; the actual owner is unconfirmed |
+
+## Feature requests
+
+- **Per-channel device names**: store a short label per MIDI channel (which device is plugged into it), and show that label when the Channel knob is turned, so the channel number isn't the only cue for which device it addresses.
+- **Pac-Man-themed UI**: a Lua Custom Resources splash screen and panel styled after Pac-Man, in place of (or alongside) the default parameter display.
