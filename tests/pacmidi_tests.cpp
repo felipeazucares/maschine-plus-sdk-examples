@@ -63,12 +63,85 @@ void testMessages()
     CHECK(n == 2 && m[0].number == 32 && m[0].value == 2);
 }
 
+void testDefaults()
+{
+    // Min Gap starts at 100 ms and Change Only starts on.
+    CHECK(kMinGapMs[kDefaults[kMinGap]] == 100);
+    CHECK(kMinGapMs[0] == 0);
+    CHECK(kDefaults[kChangeOnly] == 1);
+    CHECK(kChoices[kMinGap] == 8 && kChoices[kChangeOnly] == 2);
+    // The saved IDs did not move when the parameters were added.
+    CHECK(kChannel == 0 && kBank == 1 && kBankLsb == 2 && kOutput == 3 && kLast == 4);
+}
+
+void testPacerGap()
+{
+    const long gap = 4800;   // 100 ms at 48 kHz
+    Pacer p;
+    int held = -1;
+    // The first note goes out at once.
+    CHECK(p.onNote(60, gap));
+    p.sent({0, 0, 1, 0, 60});
+    // Notes that follow within the gap are held, and the newest one wins.
+    p.advance(1000);
+    CHECK(!p.onNote(61, gap));
+    CHECK(!p.onNote(62, gap));
+    CHECK(!p.takeDue(gap, held));
+    p.advance(3000);
+    CHECK(!p.takeDue(gap, held));
+    // Once the gap has passed since the last send, the held note is due, once.
+    p.advance(800);
+    CHECK(p.takeDue(gap, held) && held == 62);
+    CHECK(!p.takeDue(gap, held));
+    // A note after a long pause goes out at once.
+    p.sent({0, 0, 1, 0, 62});
+    p.advance(gap);
+    CHECK(p.onNote(70, gap));
+}
+
+void testPacerOff()
+{
+    // A gap of 0 holds nothing, even for notes in the same block.
+    Pacer p;
+    for (int n = 60; n < 64; ++n) {
+        CHECK(p.onNote(n, 0));
+        p.sent({0, 0, 1, 0, n});
+    }
+    int held = -1;
+    CHECK(!p.takeDue(0, held));
+}
+
+void testPacerChangeOnly()
+{
+    Pacer p;
+    const Key a {0, 0, 1, 0, 10};
+    CHECK(!p.isRepeat(a, true));         // nothing sent yet
+    p.sent(a);
+    CHECK(p.isRepeat(a, true));          // same program again: skipped
+    CHECK(!p.isRepeat(a, false));        // with the guard off, it is sent
+    CHECK(!p.isRepeat({0, 0, 1, 0, 11}, true));   // another program
+    CHECK(!p.isRepeat({1, 0, 1, 0, 10}, true));   // another output
+    CHECK(!p.isRepeat({0, 1, 1, 0, 10}, true));   // another channel
+    CHECK(!p.isRepeat({0, 0, 2, 0, 10}, true));   // another bank
+    CHECK(!p.isRepeat({0, 0, 1, 5, 10}, true));   // another bank LSB
+    // A failed send, or a new start, forgets what the synth has.
+    p.failed();
+    CHECK(!p.isRepeat(a, true));
+    p.sent(a);
+    p.forget();
+    CHECK(!p.isRepeat(a, true));
+}
+
 } // namespace
 
 int main()
 {
     testStep();
     testMessages();
+    testDefaults();
+    testPacerGap();
+    testPacerOff();
+    testPacerChangeOnly();
     printf(failures ? "%d CHECK(s) failed\n" : "all tests passed\n", failures);
     return failures;
 }

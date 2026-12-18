@@ -57,6 +57,18 @@ public:
         addParameter(out);
         addParameter(numbers(STR16("Last PC"), kLast, "-", 0, 127,
                              ParameterInfo::kIsReadOnly | ParameterInfo::kIsList));
+        auto *gap = new StringListParameter(STR16("Min Gap"), kMinGap);
+        for (int ms : kMinGapMs) {
+            char text[16];
+            if (ms == 0) snprintf(text, sizeof text, "Off");
+            else snprintf(text, sizeof text, "%d ms", ms);
+            appendText(gap, text);
+        }
+        addParameter(gap);
+        auto *once = new StringListParameter(STR16("Change Only"), kChangeOnly);
+        appendText(once, "Off");
+        appendText(once, "On");
+        addParameter(once);
 
         if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) {
             seq = nullptr;
@@ -78,6 +90,7 @@ public:
     // Not on the audio thread: look the outputs up again, e.g. after a device was plugged in.
     tresult PLUGIN_API setActive(TBool state) override {
         if (state && seq) resolveAll();
+        pacer.forget();  // the synth may have changed patch since: send the next one
         return SingleComponentEffect::setActive(state);
     }
 
@@ -96,13 +109,14 @@ public:
     // Knob settings are saved with the Maschine project, in the repository's state format.
     // Last PC is output only and is not saved.
     tresult PLUGIN_API setState(IBStream *stream) override {
-        std::array<double, kLast> values;
-        for (unsigned id = 0; id < kLast; ++id) values[id] = normal(kDefaults[id], kChoices[id]);
+        std::array<double, kParamCount> values;
+        for (unsigned id = 0; id < kParamCount; ++id) values[id] = normal(kDefaults[id], kChoices[id]);
         uint32_t version = 0;
         if (!lab::vst::readState(stream, kStateMagic, version, values) || version != kStateVersion)
             return kResultFalse;
         // Only a state that read completely is applied.
-        for (unsigned id = 0; id < kLast; ++id) {
+        for (unsigned id = 0; id < kParamCount; ++id) {
+            if (id == kLast) continue;
             value[id].store(step(values[id], kChoices[id]), std::memory_order_relaxed);
             setParamNormalized(id, normal(value[id].load(std::memory_order_relaxed), kChoices[id]));
         }
@@ -110,8 +124,8 @@ public:
     }
 
     tresult PLUGIN_API getState(IBStream *stream) override {
-        std::array<double, kLast> values;
-        for (unsigned id = 0; id < kLast; ++id)
+        std::array<double, kParamCount> values;
+        for (unsigned id = 0; id < kParamCount; ++id)
             values[id] = normal(value[id].load(std::memory_order_relaxed), kChoices[id]);
         return lab::vst::writeState(stream, kStateMagic, kStateVersion, values) ? kResultOk
                                                                                : kResultFalse;
@@ -119,6 +133,7 @@ public:
 
     tresult PLUGIN_API process(ProcessData &data) override {
         for (long &t : retryIn) t = std::max(0L, t - data.numSamples);
+        pacer.advance(data.numSamples);
 
         // Only the last point of each parameter in the block counts, and it applies before the
         // block's notes, whatever its sample offset: a Bank change and a note in the same block
@@ -130,10 +145,14 @@ public:
                 int32 offset; ParamValue v;
                 if (q->getPoint(q->getPointCount() - 1, offset, v) != kResultTrue) continue;
                 const ParamID id = q->getParameterId();
-                if (id < kLast)
+                if (id < kParamCount && id != kLast)
                     value[id].store(step(v, kChoices[id]), std::memory_order_relaxed);
             }
         }
+
+        // A note that was held back for Min Gap goes first, once its time has come.
+        int held;
+        if (pacer.takeDue(gapSamples(), held)) deliver(held, data, 0);
 
         if (IEventList *events = data.inputEvents) {
             for (int32 i = 0; i < events->getEventCount(); ++i) {
@@ -141,9 +160,8 @@ public:
                 if (events->getEvent(i, e) != kResultOk) continue;
                 if (e.type != Event::kNoteOnEvent || e.noteOn.velocity <= 0.f) continue;
                 if (e.noteOn.pitch < 0 || e.noteOn.pitch > 127) continue;
-                send(e.noteOn.pitch);
-                value[kLast].store(e.noteOn.pitch + 1, std::memory_order_relaxed);
-                report(data, e.sampleOffset);
+                if (pacer.onNote(e.noteOn.pitch, gapSamples()))
+                    deliver(e.noteOn.pitch, data, e.sampleOffset);
             }
         }
 
@@ -168,6 +186,31 @@ private:
             p->setNormalized(normal(index, kChoices[id]));
         }
         parameters.addParameter(p);
+    }
+
+    static void appendText(StringListParameter *p, const char *text) {
+        String128 w;
+        UString(w, 128).fromAscii(text);
+        p->appendString(w);
+    }
+
+    long gapSamples() const {
+        const int ms = kMinGapMs[value[kMinGap].load(std::memory_order_relaxed)];
+        const double rate = processSetup.sampleRate > 0 ? processSetup.sampleRate : 48000.0;
+        return static_cast<long>(ms * rate / 1000.0);
+    }
+
+    // Sends a note's messages, unless Change Only says the synth already has this program.
+    void deliver(int program, ProcessData &data, int32 offset) {
+        const Key key {value[kOutput].load(std::memory_order_relaxed),
+                       value[kChannel].load(std::memory_order_relaxed),
+                       value[kBank].load(std::memory_order_relaxed),
+                       value[kBankLsb].load(std::memory_order_relaxed), program};
+        if (pacer.isRepeat(key, value[kChangeOnly].load(std::memory_order_relaxed) == 1)) return;
+        if (send(program)) pacer.sent(key);
+        else pacer.failed();
+        value[kLast].store(program + 1, std::memory_order_relaxed);
+        report(data, offset);
     }
 
     static StringListParameter *numbers(const TChar *title, ParamID id, const char *off,
@@ -261,8 +304,8 @@ private:
         return snd_seq_event_output_direct(seq, &ev);
     }
 
-    void send(int program) {
-        if (!seq || port < 0) return;
+    bool send(int program) {
+        if (!seq || port < 0) return false;
         const int o = value[kOutput].load(std::memory_order_relaxed) == 1 ? 1 : 0;
         // Cached lookup. A missing output is searched for again at most once a second, so that
         // an unplugged USB device does not cost a full ALSA walk for every note.
@@ -270,7 +313,7 @@ private:
             destOk[o] = findOutput(o == 1, dest[o]);
             if (!destOk[o]) retryIn[o] = retryGap();
         }
-        if (!destOk[o]) return;
+        if (!destOk[o]) return false;
 
         Message messages[3];
         const int count = messagesFor(value[kChannel].load(std::memory_order_relaxed),
@@ -296,6 +339,7 @@ private:
             destOk[o] = false;
             retryIn[o] = retryGap();
         }
+        return result >= 0;
     }
 
     long retryGap() const {
@@ -342,8 +386,9 @@ private:
     // Choice index per parameter. Written by the host thread (setState) and the audio thread
     // (process), hence atomic.
     std::atomic<int> value[kParamCount] = {kDefaults[0], kDefaults[1], kDefaults[2], kDefaults[3],
-                                           kDefaults[4]};
+                                           kDefaults[4], kDefaults[5], kDefaults[6]};
     // Cached ALSA destinations for DIN (0) and USB (1), found outside the audio path.
+    Pacer pacer;  // audio thread only (and setActive, which the host does not overlap with it)
     snd_seq_addr_t dest[2] {};
     bool destOk[2] = {false, false};
     long retryIn[2] = {0, 0};  // samples until a missing output is searched for again
