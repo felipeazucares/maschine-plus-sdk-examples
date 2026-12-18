@@ -6,3 +6,8 @@ add_executable(common_tests
     ${vst3sdk_SOURCE_DIR}/public.sdk/source/common/memorystream.cpp)
 target_link_libraries(common_tests PRIVATE lab_dsp lab_vst)
 add_test(NAME common_tests COMMAND common_tests)
+
+# Pac-Midi's note-to-MIDI mapping: no ALSA, so it builds on every host.
+add_executable(pacmidi_tests pacmidi_tests.cpp)
+target_include_directories(pacmidi_tests PRIVATE ${PROJECT_SOURCE_DIR}/plugins/pacmidi)
+add_test(NAME pacmidi_tests COMMAND pacmidi_tests)

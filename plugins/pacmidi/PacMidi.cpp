@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 inMusic NI GmbH
+
+// Pac-Midi: each incoming note sends Bank Select + Program Change to external gear.
+// Note number = program. The Bank knob sets the bank; velocity is ignored.
+#include "PacMidiMap.h"
+
+#include "public.sdk/source/vst/vstsinglecomponenteffect.h"  // must come first
+#include "vst/State.h"
+
+#include "base/source/fstreamer.h"
+#include "pluginterfaces/base/ustring.h"
+#include "pluginterfaces/vst/ivstevents.h"
+#include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "public.sdk/source/main/pluginfactory.h"
+#include "public.sdk/source/vst/vstparameters.h"
+
+#include <alsa/asoundlib.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+namespace pacmidi {
+
+const FUID kClassId(0x7A1C4E90, 0x3B2D4F18, 0x9C55A0D2, 0x61E8B7F4);
+constexpr const char *kVendor = "Maschine Plus Lab";
+constexpr const char *kName = "Pac-Midi";
+
+constexpr uint32_t kStateMagic = lab::vst::stateMagic('P', 'M', 'I', 'D');
+constexpr uint32_t kStateVersion = 1;
+
+// Gap between the messages of one note. Some synths drop a Program Change that arrives in the
+// same instant as the Bank Select. Not yet tested on a MiniFreak: tune it there.
+constexpr long kMessageGapNs = 2'000'000;
+
+class Plugin : public SingleComponentEffect {
+public:
+    static FUnknown *createInstance(void *) { return static_cast<IAudioProcessor *>(new Plugin); }
+
+    tresult PLUGIN_API initialize(FUnknown *context) override {
+        tresult r = SingleComponentEffect::initialize(context);
+        if (r != kResultOk) return r;
+        addAudioOutput(STR16("Out"), SpeakerArr::kStereo);
+        addEventInput(STR16("Notes"), 16);
+        addParameter(numbers(STR16("Channel"), kChannel, nullptr, 1, 16));
+        addParameter(numbers(STR16("Bank"), kBank, "Off", 1, 128));
+        addParameter(numbers(STR16("Bank LSB"), kBankLsb, "Off", 0, 127));
+        auto *out = new StringListParameter(STR16("Output"), kOutput);
+        out->appendString(STR16("DIN"));
+        out->appendString(STR16("USB"));
+        addParameter(out);
+        addParameter(numbers(STR16("Last PC"), kLast, "-", 0, 127,
+                             ParameterInfo::kIsReadOnly | ParameterInfo::kIsList));
+
+        if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) {
+            seq = nullptr;
+        } else {
+            snd_seq_set_client_name(seq, "Pac-Midi");
+            port = snd_seq_create_simple_port(seq, "out", SND_SEQ_PORT_CAP_READ,
+                                              SND_SEQ_PORT_TYPE_APPLICATION);
+            // A queue to space out the messages of one note. Without one they go out at once.
+            queue = snd_seq_alloc_queue(seq);
+            if (queue >= 0) {
+                snd_seq_start_queue(seq, queue, nullptr);
+                snd_seq_drain_output(seq);
+            }
+            resolveAll();
+        }
+        return kResultOk;
+    }
+
+    // Not on the audio thread: look the outputs up again, e.g. after a device was plugged in.
+    tresult PLUGIN_API setActive(TBool state) override {
+        if (state && seq) resolveAll();
+        return SingleComponentEffect::setActive(state);
+    }
+
+    tresult PLUGIN_API terminate() override {
+        if (seq) {
+            if (queue >= 0) snd_seq_free_queue(seq, queue);
+            snd_seq_close(seq);
+        }
+        seq = nullptr;
+        port = -1;
+        queue = -1;
+        for (bool &ok : destOk) ok = false;
+        return SingleComponentEffect::terminate();
+    }
+
+    // Knob settings are saved with the Maschine project, in the repository's state format.
+    // Last PC is output only and is not saved.
+    tresult PLUGIN_API setState(IBStream *stream) override {
+        std::array<double, kLast> values;
+        for (unsigned id = 0; id < kLast; ++id) values[id] = normal(kDefaults[id], kChoices[id]);
+        uint32_t version = 0;
+        if (!lab::vst::readState(stream, kStateMagic, version, values) || version != kStateVersion)
+            return kResultFalse;
+        // Only a state that read completely is applied.
+        for (unsigned id = 0; id < kLast; ++id) {
+            value[id].store(step(values[id], kChoices[id]), std::memory_order_relaxed);
+            setParamNormalized(id, normal(value[id].load(std::memory_order_relaxed), kChoices[id]));
+        }
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API getState(IBStream *stream) override {
+        std::array<double, kLast> values;
+        for (unsigned id = 0; id < kLast; ++id)
+            values[id] = normal(value[id].load(std::memory_order_relaxed), kChoices[id]);
+        return lab::vst::writeState(stream, kStateMagic, kStateVersion, values) ? kResultOk
+                                                                               : kResultFalse;
+    }
+
+    tresult PLUGIN_API process(ProcessData &data) override {
+        for (long &t : retryIn) t = std::max(0L, t - data.numSamples);
+
+        // Only the last point of each parameter in the block counts, and it applies before the
+        // block's notes, whatever its sample offset: a Bank change and a note in the same block
+        // use the new bank.
+        if (IParameterChanges *changes = data.inputParameterChanges) {
+            for (int32 i = 0; i < changes->getParameterCount(); ++i) {
+                IParamValueQueue *q = changes->getParameterData(i);
+                if (!q || q->getPointCount() == 0) continue;
+                int32 offset; ParamValue v;
+                if (q->getPoint(q->getPointCount() - 1, offset, v) != kResultTrue) continue;
+                const ParamID id = q->getParameterId();
+                if (id < kLast)
+                    value[id].store(step(v, kChoices[id]), std::memory_order_relaxed);
+            }
+        }
+
+        if (IEventList *events = data.inputEvents) {
+            for (int32 i = 0; i < events->getEventCount(); ++i) {
+                Event e {};
+                if (events->getEvent(i, e) != kResultOk) continue;
+                if (e.type != Event::kNoteOnEvent || e.noteOn.velocity <= 0.f) continue;
+                if (e.noteOn.pitch < 0 || e.noteOn.pitch > 127) continue;
+                send(e.noteOn.pitch);
+                value[kLast].store(e.noteOn.pitch + 1, std::memory_order_relaxed);
+                report(data, e.sampleOffset);
+            }
+        }
+
+        for (int32 b = 0; b < data.numOutputs; ++b) {
+            AudioBusBuffers &out = data.outputs[b];
+            for (int32 c = 0; c < out.numChannels; ++c)
+                if (data.symbolicSampleSize == kSample32 && out.channelBuffers32[c])
+                    memset(out.channelBuffers32[c], 0, data.numSamples * sizeof(float));
+            out.silenceFlags = (uint64(1) << out.numChannels) - 1;
+        }
+        return kResultOk;
+    }
+
+private:
+    // Adds the parameter and makes its current value its default, so that a reset in the host
+    // goes to the default and not to the first entry.
+    void addParameter(StringListParameter *p) {
+        const ParamID id = p->getInfo().id;
+        if (id < kParamCount) {
+            const int index = kDefaults[id];
+            p->getInfo().defaultNormalizedValue = normal(index, kChoices[id]);
+            p->setNormalized(normal(index, kChoices[id]));
+        }
+        parameters.addParameter(p);
+    }
+
+    static StringListParameter *numbers(const TChar *title, ParamID id, const char *off,
+                                        int first, int last,
+                                        int32 flags = ParameterInfo::kCanAutomate |
+                                                      ParameterInfo::kIsList) {
+        auto *p = new StringListParameter(title, id, nullptr, flags);
+        auto add = [p](const char *text) {
+            String128 w;
+            UString(w, 128).fromAscii(text);
+            p->appendString(w);
+        };
+        if (off) add(off);
+        for (int i = first; i <= last; ++i) {
+            char a[8];
+            snprintf(a, sizeof a, "%d", i);
+            add(a);
+        }
+        return p;
+    }
+
+    void report(ProcessData &data, int32 offset) {
+        if (!data.outputParameterChanges) return;
+        int32 index = 0, point = 0;
+        if (auto *q = data.outputParameterChanges->addParameterData(kLast, index))
+            q->addPoint(offset, normal(value[kLast].load(std::memory_order_relaxed),
+                                       kChoices[kLast]), point);
+    }
+
+    // DIN is Maschine+'s own port. USB is the first other hardware MIDI device.
+    // Looked up by name because client numbers can change.
+    bool findOutput(bool usb, snd_seq_addr_t &addr) {
+        snd_seq_client_info_t *client;
+        snd_seq_port_info_t *info;
+        snd_seq_client_info_alloca(&client);
+        snd_seq_port_info_alloca(&info);
+        snd_seq_client_info_set_client(client, -1);
+        while (snd_seq_query_next_client(seq, client) >= 0) {
+            const int id = snd_seq_client_info_get_client(client);
+            const char *name = snd_seq_client_info_get_name(client);
+            const bool din = strcmp(name, "Maschine Plus") == 0;
+            dumpClient(client, id);
+            if (usb) {
+                if (snd_seq_client_info_get_type(client) != SND_SEQ_KERNEL_CLIENT || id == 0 ||
+                    din || strcmp(name, "USB MAS+") == 0 || strcmp(name, "Midi Through") == 0)
+                    continue;
+            } else if (!din) {
+                continue;
+            }
+            snd_seq_port_info_set_client(info, id);
+            snd_seq_port_info_set_port(info, -1);
+            while (snd_seq_query_next_port(seq, info) >= 0) {
+                if (!(snd_seq_port_info_get_capability(info) & SND_SEQ_PORT_CAP_WRITE))
+                    continue;
+                addr.client = id;
+                addr.port = snd_seq_port_info_get_port(info);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void resolveAll() {
+        for (int o = 0; o < 2; ++o) destOk[o] = findOutput(o == 1, dest[o]);
+    }
+
+    // Every message of a note goes through the queue, the first one at once and each later one
+    // `delayNs` after the queue's now. Equal times keep their order, so the messages of two
+    // notes close together do not interleave. Without a queue they go out directly.
+    int emit(snd_seq_event_t &ev, const snd_seq_addr_t &dest, long delayNs) {
+        snd_seq_ev_set_source(&ev, port);
+        snd_seq_ev_set_dest(&ev, dest.client, dest.port);
+        if (queue >= 0) {
+            snd_seq_real_time_t t {0, static_cast<unsigned>(delayNs)};
+            snd_seq_ev_schedule_real(&ev, queue, 1, &t);
+            const int r = snd_seq_event_output(seq, &ev);
+            return r < 0 ? r : snd_seq_drain_output(seq);
+        }
+        snd_seq_ev_set_direct(&ev);
+        return snd_seq_event_output_direct(seq, &ev);
+    }
+
+    void send(int program) {
+        if (!seq || port < 0) return;
+        const int o = value[kOutput].load(std::memory_order_relaxed) == 1 ? 1 : 0;
+        // Cached lookup. A missing output is searched for again at most once a second, so that
+        // an unplugged USB device does not cost a full ALSA walk for every note.
+        if (!destOk[o] && retryIn[o] == 0) {
+            destOk[o] = findOutput(o == 1, dest[o]);
+            if (!destOk[o]) retryIn[o] = retryGap();
+        }
+        if (!destOk[o]) return;
+
+        Message messages[3];
+        const int count = messagesFor(value[kChannel].load(std::memory_order_relaxed),
+                                      value[kBank].load(std::memory_order_relaxed),
+                                      value[kBankLsb].load(std::memory_order_relaxed), program,
+                                      messages);
+        int result = 0;
+        for (int i = 0; i < count && result >= 0; ++i) {
+            snd_seq_event_t ev;
+            snd_seq_ev_clear(&ev);
+            if (messages[i].kind == Message::Controller)
+                snd_seq_ev_set_controller(&ev, messages[i].channel, messages[i].number,
+                                          messages[i].value);
+            else
+                snd_seq_ev_set_pgmchange(&ev, messages[i].channel, messages[i].value);
+            result = emit(ev, dest[o], i * kMessageGapNs);
+        }
+        if (result == -EAGAIN) {
+            // The output pool is full: drop this note's messages, so that none goes out late.
+            snd_seq_drop_output(seq);
+        } else if (result < 0) {  // device went away: look again, but not before the gap
+            destOk[o] = false;
+            retryIn[o] = retryGap();
+        }
+    }
+
+    long retryGap() const {
+        return processSetup.sampleRate > 0 ? static_cast<long>(processSetup.sampleRate) : 48000;
+    }
+
+#ifdef PACMIDI_DEBUG_LOG
+    // Debug builds only (-DPACMIDI_DEBUG_LOG): lists every ALSA client and port to the SD card
+    // whenever the outputs are looked up, to confirm the DIN and USB port names on the device.
+    void dumpClient(snd_seq_client_info_t *client, int id) {
+        FILE *f = fopen("/run/media/mmcblk0p1/pacmidi.log", "a");
+        if (!f) return;
+        snd_seq_port_info_t *info;
+        snd_seq_port_info_alloca(&info);
+        fprintf(f, "client %d \"%s\" type %d\n", id, snd_seq_client_info_get_name(client),
+                snd_seq_client_info_get_type(client));
+        snd_seq_port_info_set_client(info, id);
+        snd_seq_port_info_set_port(info, -1);
+        while (snd_seq_query_next_port(seq, info) >= 0)
+            fprintf(f, "  port %d \"%s\" cap 0x%x\n", snd_seq_port_info_get_port(info),
+                    snd_seq_port_info_get_name(info), snd_seq_port_info_get_capability(info));
+        fclose(f);
+    }
+#else
+    void dumpClient(snd_seq_client_info_t *, int) {}
+#endif
+
+    snd_seq_t *seq = nullptr;
+    int port = -1;
+    int queue = -1;
+    // Choice index per parameter. Written by the host thread (setState) and the audio thread
+    // (process), hence atomic.
+    std::atomic<int> value[kParamCount] = {kDefaults[0], kDefaults[1], kDefaults[2], kDefaults[3],
+                                           kDefaults[4]};
+    // Cached ALSA destinations for DIN (0) and USB (1), found outside the audio path.
+    snd_seq_addr_t dest[2] {};
+    bool destOk[2] = {false, false};
+    long retryIn[2] = {0, 0};  // samples until a missing output is searched for again
+};
+
+} // namespace pacmidi
+
+BEGIN_FACTORY_DEF(pacmidi::kVendor, "", "")
+DEF_CLASS2(INLINE_UID_FROM_FUID(pacmidi::kClassId), PClassInfo::kManyInstances,
+           kVstAudioEffectClass, pacmidi::kName, 0, PlugType::kInstrument, LAB_PLUGIN_VERSION,
+           kVstVersionString, pacmidi::Plugin::createInstance)
+END_FACTORY
