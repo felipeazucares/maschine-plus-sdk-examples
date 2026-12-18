@@ -197,9 +197,12 @@ private:
                                        kChoices[kLast]), point);
     }
 
-    // DIN is Maschine+'s own port. USB is the first other hardware MIDI device.
+    // DIN is Maschine+'s own port. USB is the first USB MIDI device on the Maschine's host port,
+    // or, with none connected, "USB MAS+": the Maschine's own link to a computer.
     // Looked up by name because client numbers can change.
     bool findOutput(bool usb, snd_seq_addr_t &addr) {
+        bool haveFallback = false;
+        snd_seq_addr_t fallback {};
         snd_seq_client_info_t *client;
         snd_seq_port_info_t *info;
         snd_seq_client_info_alloca(&client);
@@ -212,22 +215,30 @@ private:
             dumpClient(client, id);
             if (usb) {
                 if (snd_seq_client_info_get_type(client) != SND_SEQ_KERNEL_CLIENT || id == 0 ||
-                    din || strcmp(name, "USB MAS+") == 0 || strcmp(name, "Midi Through") == 0)
+                    din || strcmp(name, "Midi Through") == 0)
                     continue;
             } else if (!din) {
                 continue;
             }
+            const bool computerLink = usb && strcmp(name, "USB MAS+") == 0;
             snd_seq_port_info_set_client(info, id);
             snd_seq_port_info_set_port(info, -1);
             while (snd_seq_query_next_port(seq, info) >= 0) {
                 if (!(snd_seq_port_info_get_capability(info) & SND_SEQ_PORT_CAP_WRITE))
                     continue;
-                addr.client = id;
-                addr.port = snd_seq_port_info_get_port(info);
+                snd_seq_addr_t found;
+                found.client = id;
+                found.port = snd_seq_port_info_get_port(info);
+                if (computerLink) {  // keep looking: a device on the host port comes first
+                    if (!haveFallback) { fallback = found; haveFallback = true; }
+                    break;
+                }
+                addr = found;
                 return true;
             }
         }
-        return false;
+        if (haveFallback) addr = fallback;
+        return haveFallback;
     }
 
     void resolveAll() {
@@ -276,6 +287,7 @@ private:
             else
                 snd_seq_ev_set_pgmchange(&ev, messages[i].channel, messages[i].value);
             result = emit(ev, dest[o], i * kMessageGapNs);
+            logSend(messages[i], dest[o], result);
         }
         if (result == -EAGAIN) {
             // The output pool is full: drop this note's messages, so that none goes out late.
@@ -307,8 +319,21 @@ private:
                     snd_seq_port_info_get_name(info), snd_seq_port_info_get_capability(info));
         fclose(f);
     }
+
+    void logSend(const Message &m, const snd_seq_addr_t &to, int result) {
+        FILE *f = fopen("/run/media/mmcblk0p1/pacmidi.log", "a");
+        if (!f) return;
+        if (m.kind == Message::Controller)
+            fprintf(f, "send CC#%d = %d ch %d to %d:%d -> %d\n", m.number, m.value, m.channel + 1,
+                    to.client, to.port, result);
+        else
+            fprintf(f, "send PC %d ch %d to %d:%d -> %d\n", m.value, m.channel + 1, to.client,
+                    to.port, result);
+        fclose(f);
+    }
 #else
     void dumpClient(snd_seq_client_info_t *, int) {}
+    void logSend(const Message &, const snd_seq_addr_t &, int) {}
 #endif
 
     snd_seq_t *seq = nullptr;
