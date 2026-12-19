@@ -7,9 +7,12 @@ number it will send — this just prints it.
 
 Built for Maschine+ OS **3.7.3**. It's a Custom Resources overlay: Lua on the SD card that
 Maschine loads instead of its own built-in file, the same mechanism the SDK's own
-[`AddAPluginPanel.md`](https://docs.native-instruments.com) example uses (see
-`/usr/share/doc/ni-maschine-plus-lab/Examples/AddAPluginPanel.md` on the device). See #7 and #2
-on the GitHub repo for the research behind this.
+`AddAPluginPanel.md` example uses (`/usr/share/doc/ni-maschine-plus-lab/Examples/AddAPluginPanel.md`
+on the device). See #7 and #2 on the GitHub repo for the research behind this.
+
+`Built-in/3.7.3/` holds the file exactly as pulled from the device (see [Provenance](#provenance))
+and `Custom/3.7.3/` the same file with the two changes below — `diff -u Built-in/3.7.3/... Custom/3.7.3/...`
+renders the actual patch, rather than taking this README's word for what changed.
 
 ## What it changes
 
@@ -18,20 +21,26 @@ controller mode — not specific to the panel or to any one plug-in. Two changes
 built-in file, both guarded by a check for Pac-Midi being the focused plug-in:
 
 1. Adds `PadModeHelper.isPacMidiFocused()`, which checks the focused slot's module and plug-in
-   name the same way the SDK's own `PanelPage.getFocusPanel()` does.
+   name the same way the SDK's own `PanelPage.getFocusPanel()` does, wrapped in `pcall` so a
+   firmware API this overlay guessed wrong about fails safe (returns false, no Pac-Midi label)
+   instead of breaking Keyboard mode for every plug-in.
 2. In `getScreenPadButtonStateKeyboardMode()`'s plain note-name branch (not the chord-set or
-   user-chord branches, which are untouched), swaps the pad's label to `tostring(Key)` — the
-   pad's raw MIDI note number, which is exactly the Program Change Pac-Midi will send for it —
-   when Pac-Midi is focused; otherwise it falls back to the original note-name text unchanged.
+   user-chord branches, which are untouched, nor while chord-edit is on), swaps the pad's label
+   to `tostring(Key)` — the pad's raw MIDI note number, which is exactly the Program Change
+   Pac-Midi will send for it — when Pac-Midi is focused; otherwise it falls back to the original
+   note-name text unchanged.
 
 Every other plug-in's Keyboard mode is unaffected.
 
 ## Install
 
-1. Copy `Custom/3.7.3/` onto the SD card, into
-   `Native Instruments/Maschine Resources/Custom/3.7.3/` (merge if you already have an overlay
-   there — this adds one file under `Scripts/Shared/Helpers/`, so it only conflicts if you
-   already override that same file).
+1. Copy the *contents* of `Custom/3.7.3/` (i.e. its `Scripts/` folder, not the `Custom/3.7.3/`
+   folder itself) onto the SD card, into `Native Instruments/Maschine Resources/Custom/3.7.3/`
+   — so the result is
+   `Native Instruments/Maschine Resources/Custom/3.7.3/Scripts/Shared/Helpers/PadModeHelper.lua`,
+   not `.../Custom/3.7.3/3.7.3/Scripts/...`. Merge if you already have an overlay there — this
+   adds one file under `Scripts/Shared/Helpers/`, so it only conflicts if you already override
+   that same file.
 2. On the device: **Settings → SYSTEM → ADVANCED → Custom Resources**, switch it on, press
    **RELOAD**.
 3. Load Pac-Midi into a sound, switch the pads to Keyboard mode: each pad should show its PC
@@ -48,10 +57,21 @@ it:
    Resources → EXPORT**, then pull
    `Native Instruments/Maschine Resources/Built-in/<version>/Scripts/Shared/Helpers/PadModeHelper.lua`
    off the SD card.
-2. Diff it against `Custom/3.7.3/Scripts/Shared/Helpers/PadModeHelper.lua` here to find where NI
-   moved things, then re-apply the same two changes (the diff against *this repo's* unmodified
-   3.7.3 copy, not shipped here, is exactly the "Pac-Midi patch" comments in the file).
-3. Put the result under a new `Custom/<version>/Scripts/Shared/Helpers/` folder.
+2. `diff` it against `Built-in/3.7.3/Scripts/Shared/Helpers/PadModeHelper.lua` here to see where
+   NI moved things, then re-apply the same two changes (`diff Built-in/3.7.3/... Custom/3.7.3/...`
+   here is exactly that patch — the "Pac-Midi patch" comments in the file mark both edits).
+3. Put both the new version's pristine copy and your re-patched copy under new
+   `Built-in/<version>/` and `Custom/<version>/` folders, so the next port has the same two
+   files to diff.
+
+## Provenance
+
+Both `PadModeHelper.lua` copies here are Native Instruments / inMusic NI GmbH's own Maschine+ OS
+3.7.3 firmware script, pulled off the device via its own Custom Resources EXPORT feature — not
+code written for this repository. See `THIRD-PARTY-NOTICES.txt` at the repo root. `Built-in/3.7.3/`
+is that file byte-for-byte unmodified (verified with `diff` against the export); `Custom/3.7.3/`
+is the same file with the two changes described above, each marked with a comment naming it as
+the Pac-Midi patch.
 
 ## Caveats
 
@@ -60,5 +80,15 @@ it:
   SDK's own panel example avoids this for the three files *it* touches by patching added lines
   into the current built-in copy instead — not done here because the one line this overlay needs
   to change sits inside a `local` function, not reachable from outside the file.
-- The plug-in-name check is a plain string match on `"pac-midi"` (Pac-Midi's name, lower-cased).
-  Renaming the plug-in's `kName` in `PacMidi.cpp` would need the same rename here.
+- The plug-in-name check is a plain string match on `"Pac-Midi"`. Renaming the plug-in's `kName`
+  in `PacMidi.cpp` would need the same rename here.
+- That check identifies Pac-Midi by its *slot display name*, the same way the SDK's own
+  `PanelPage.getFocusPanel()` identifies a plug-in for its panel — not by a stable plug-in
+  identity. Renaming the slot (or the sound/preset it's part of) to something else would turn
+  the PC display off; naming an unrelated slot "Pac-Midi" would turn it on. A firmware API for a
+  stable identity may exist, but using one correctly needs verifying on the device, which this
+  patch hasn't done — the display-name match is the same risk NI's own example already accepts.
+- The check also looks at the *focused* slot, not necessarily the slot whose pads are actually
+  playing right now — if Pac-Midi sits in a chain where focus can land on a different slot while
+  its pads still drive it, the label falls back to note names even though Pac-Midi is still what
+  receives the notes.

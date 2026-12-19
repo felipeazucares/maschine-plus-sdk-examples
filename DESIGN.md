@@ -73,7 +73,7 @@ From `PROGRESS.md`. Nothing is mid-flight — these are the items still open aft
 | USB to a MiniFreak on the M+ USB host port | Untested | No host-port device seen yet |
 | Bank Select→PC gap measures \~200 ms | Open | Coded gap is 2 ms (`kMessageGapNs`); the mismatch is not understood |
 | Debug-build hang during fast live play | Open | `logSend()`/`dumpClient()` do blocking file I/O (`fopen`/`fprintf`/`fclose` to the SD card) from `process()`, the real-time audio callback — a likely cause, not yet fixed or confirmed |
-| Lua Custom Resources showing PC numbers instead of note names | Open | Not checked |
+| Lua Custom Resources showing PC numbers instead of note names | Implemented, untested on hardware | `plugins/pacmidi/custom-resources/`: a Keyboard-mode patch to `PadModeHelper.lua` |
 | Reading patch names from the MiniFreak, VE-500, G11 | Open | Each needs its own proprietary USB protocol |
 | Copyright header says “inMusic NI GmbH” | Unconfirmed | Copied from the repo template; the actual owner is unconfirmed |
 

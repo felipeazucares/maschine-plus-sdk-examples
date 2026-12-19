@@ -20,6 +20,15 @@ PR #10 open (pacmidi -> main).
       and pushed.
 - [x] PR #10 opened (pacmidi -> main); every item below and both feature requests filed as
       GitHub issues #1-9 (3 enhancement, 2 bug, 4 question).
+- [x] Lua Custom Resources showing PC instead of note names (#7): implemented, not yet verified
+      on hardware. `plugins/pacmidi/custom-resources/`: a Custom Resources overlay patches the
+      built-in `PadModeHelper.lua` (pulled via EXPORT on OS 3.7.3) so Keyboard mode shows a pad's
+      PC number instead of its note name when Pac-Midi is focused; every other plug-in's Keyboard
+      mode is unaffected. Hardened by a critic pass (8cdaabf, then follow-up fixes): pcall-wrapped
+      focus check, chord-edit excluded, pristine Built-in/3.7.3 copy shipped alongside for a real
+      diff, NI attribution added to THIRD-PARTY-NOTICES.txt. Install/verify steps in that folder's
+      README.md. Also answers the Pac-Man panel (#2) via `PanelPage.lua`'s own `ParameterCache`
+      mechanism, documented in the same research (see #7 comments).
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
@@ -27,13 +36,6 @@ PR #10 open (pacmidi -> main).
 - [ ] The Bank Select to PC gap measures about 200 ms, not the coded 2 ms: not understood. (#4)
 - [ ] Earlier Maschine hang during fast live play with the DEBUG build (file writes in
       process()): cause not confirmed; the release build has not hung. (#3)
-- [ ] Lua Custom Resources showing PC instead of note names (#7): researched this session.
-      `PanelPage.lua` (NI's own panel example, `/usr/share/doc/ni-maschine-plus-lab/files/panel/`
-      on the device) reads a focused plug-in's 8 parameters via `NI.DATA.ParameterCache` — answers
-      the Pac-Man panel (#2) via `Last PC`. Keyboard mode's per-pad note-name display is a separate,
-      still-unlocated script (`Scripts/Shared/Pages/PageMaschine.lua`, referenced by `require` but
-      not found yet on the filesystem searched so far — likely a different mount). Findings posted
-      to #7; next step is back on the device (see Not done, below).
 - [ ] Reading patch names from the MiniFreak, VE-500, G11 (proprietary USB protocols). (#8)
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
 - [ ] Show which device a channel addresses (#1): not started.
@@ -44,8 +46,6 @@ PR #10 open (pacmidi -> main).
       loaded on another machine, so `docker load` is unverified.
 
 ## Not done / indeterminate
-- Mid-flight: locating the Keyboard-mode pad-display Lua script on the device for #7. An SSH
-  exploration was queued (find `Scripts/Shared`, grep for "keyboard"/"pitch" outside /proc and
-  /sys, read `AddAPluginPanel.md` and the `ni-mh1071-display` README) but not yet run — it needs
-  the device's root password, which only the user can enter interactively.
+- #7's overlay is untested on real hardware: install it per
+  `plugins/pacmidi/custom-resources/README.md` and confirm the pad label on a real Maschine+.
 - PR #10 is open and unmerged; mergeable, no CI configured on this repo to wait on.

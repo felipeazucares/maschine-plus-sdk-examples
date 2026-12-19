@@ -366,17 +366,24 @@ end
 -- Pac-Midi Custom Resources patch (see plugins/pacmidi/custom-resources/README.md): Pac-Midi sends a note's
 -- Program Change as the note's own pitch, unchanged, so the pad showing that pitch is already showing the PC
 -- number it will send. isPacMidiFocused() names the condition the patch below checks before swapping the label.
+-- pcall-wrapped: this runs on every pad refresh for every plug-in, so a firmware API this overlay guessed wrong
+-- about must fail safe here rather than break Keyboard mode for plug-ins that have nothing to do with Pac-Midi.
 function PadModeHelper.isPacMidiFocused()
 
-    local Slot = NI.DATA.StateHelper.getFocusSlot(App)
-    local Module = Slot and Slot:getModule()
-    local Info = Module and Module:getInfo()
-    if not Info or Info:getId() ~= NI.DATA.ModuleInfo.ID_PLUGINHOST then
-        return false
-    end
+    local Ok, Result = pcall(function()
 
-    local Name = NI.DATA.SlotAlgorithms.getDisplayName(Slot)
-    return string.lower(Name or "") == "pac-midi"
+        local Slot = NI.DATA.StateHelper.getFocusSlot(App)
+        local Module = Slot and Slot:getModule()
+        local Info = Module and Module:getInfo()
+        if not Info or Info:getId() ~= NI.DATA.ModuleInfo.ID_PLUGINHOST then
+            return false
+        end
+
+        return NI.DATA.SlotAlgorithms.getDisplayName(Slot) == "Pac-Midi"
+
+    end)
+
+    return Ok and Result or false
 
 end
 
@@ -411,7 +418,9 @@ local function getScreenPadButtonStateKeyboardMode(Index)
         local Sound = NI.DATA.StateHelper.getFocusSound(App)
 
         -- Pac-Midi patch: show the Program Change number (= Key, unchanged) instead of the note name.
-        if PadModeHelper.isPacMidiFocused() then
+        -- Not while chord-edit is on: that state still reaches this branch (it only picks RootNote,
+        -- above), but its pads represent a chord being built, not individual programs.
+        if PadModeHelper.isPacMidiFocused() and not PadModeHelper.ChordEditModeEnabled then
             Text = Enabled and tostring(Key) or ""
         else
             Text = Enabled and ((Sound and Sound:isKeySwitch(Key) and NI.UTILS.ScaleHelper.getNoteNameChromatic(Key))

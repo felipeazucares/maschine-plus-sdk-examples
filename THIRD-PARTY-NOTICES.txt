@@ -1,9 +1,8 @@
 Third-party software
 ====================
 
-This repository is under the MIT licence in LICENSE.txt and holds no third-party code. The build fetches one
-library, and compiles parts of it into the plug-ins Zacken.vst3 and Spur.vst3, the render host vst3render and the
-tests:
+This repository is under the MIT licence in LICENSE.txt. The build fetches one library, and compiles parts of it
+into the plug-ins Zacken.vst3 and Spur.vst3, the render host vst3render and the tests:
 
   Steinberg VST3 SDK 3.8.1, tag v3.8.1_build_84 of https://github.com/steinbergmedia/vst3sdk
   (cmake/Vst3Sdk.cmake fetches it). MIT licence.
@@ -35,3 +34,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+plugins/pacmidi/custom-resources/ holds Native Instruments / inMusic NI GmbH's own Maschine+ OS 3.7.3 firmware
+script PadModeHelper.lua, pulled unmodified from the device via its own Custom Resources EXPORT feature
+(Built-in/3.7.3/) and again with two small, marked edits (Custom/3.7.3/) that make Pac-Midi's Keyboard mode
+show Program Change numbers instead of note names. This file is NOT covered by this repository's MIT licence
+in LICENSE.txt: it remains inMusic NI GmbH's software, as the Maschine+ SDK's own documentation states for
+built-in files (/usr/share/doc/ni-maschine-plus-lab/Legal.md on the device). It is included here only as a
+Custom Resources overlay for the user's own device, not as part of any built plug-in.
