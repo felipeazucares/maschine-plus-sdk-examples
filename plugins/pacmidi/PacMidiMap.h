@@ -8,23 +8,27 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <string_view>
 
 namespace pacmidi {
 
 // The IDs are saved in projects: new parameters go at the end. kLast is output only, and
 // kVersion only shows the build.
 enum : unsigned { kChannel = 0, kBank, kBankLsb, kOutput, kLast, kMinGap, kChangeOnly, kVersion,
-                  kPerBank, kParamCount };
+                  kPerBank, kNumbering, kParamCount };
 
 // Number of choices per parameter. Bank and Bank LSB start with "Off". Version has two choices
 // that read the same, the build's version (#13). Patches per bank is 1..128: the choice index
-// plus 1.
-constexpr int kChoices[kParamCount] = {16, 129, 129, 2, 129, 8, 2, 2, 128};
+// plus 1. Last PC is "-" and then 0..16383 (see patchNumber()). Numbering is Program or Global.
+constexpr int kChoices[kParamCount] = {16, 129, 129, 2, 16385, 8, 2, 2, 128, 2};
 
 // The choice index of each parameter after a reset: channel 1, bank 1, LSB off, DIN, 100 ms
 // between program changes, repeats of the same program not sent, the first Version choice,
-// 128 patches per bank.
-constexpr int kDefaults[kParamCount] = {0, 1, 0, 0, 0, 4, 1, 0, 127};
+// 128 patches per bank, Program numbering.
+constexpr int kDefaults[kParamCount] = {0, 1, 0, 0, 0, 4, 1, 0, 127, 0};
 
 // Min Gap choices in milliseconds. The first one is Off.
 constexpr int kMinGapMs[8] = {0, 10, 20, 50, 100, 200, 500, 1000};
@@ -80,6 +84,73 @@ inline bool targetFor(int note, int bank, int perBank, Target &out)
     if (b >= kChoices[kBank]) return false;
     out = {b, note % perBank};
     return true;
+}
+
+// The number that Last PC shows for what was sent (#11): the program itself or, with `global`,
+// the patches counted from 0 through the banks, `perBank` to each. Bank Off counts as the first
+// bank. Bank LSB is not counted.
+inline int patchNumber(const Target &t, int perBank, bool global)
+{
+    if (!global) return t.program;
+    return (t.bank > 0 ? t.bank - 1 : 0) * perBank + t.program;
+}
+
+// Last PC's choice index: 0 ("-") while `perBank` is 0, before any note has been sent.
+inline int lastShown(const Target &t, int perBank, bool global)
+{
+    return perBank ? patchNumber(t, perBank, global) + 1 : 0;
+}
+
+// The longest device name that is kept. Not yet checked against the width of the display.
+constexpr size_t kMaxDeviceName = 16;
+
+// One line of the device names file (#1), "channel = name" with the channel 1..16. Sets
+// `channel` (0..15) and `name` (printable ASCII only, cut to kMaxDeviceName). False for any
+// other line, and then neither is changed.
+inline bool parseDeviceLine(std::string_view line, int &channel, std::string &name)
+{
+    if (line.starts_with("\xEF\xBB\xBF")) line.remove_prefix(3);  // a UTF-8 byte order mark
+    const auto equals = line.find('=');
+    if (equals == std::string_view::npos) return false;
+    int number = 0;
+    bool digits = false, ended = false;
+    for (char c : line.substr(0, equals)) {
+        if (c == ' ' || c == '\t') {
+            ended = digits;
+        } else if (c >= '0' && c <= '9' && !ended) {
+            digits = true;
+            number = number * 10 + (c - '0');
+            if (number > 16) return false;
+        } else {
+            return false;
+        }
+    }
+    if (number < 1) return false;
+    std::string text;
+    for (char c : line.substr(equals + 1)) {
+        if (c == '\t') c = ' ';
+        if (c >= ' ' && c <= '~' && !(text.empty() && c == ' ')) text += c;
+    }
+    if (text.size() > kMaxDeviceName) text.resize(kMaxDeviceName);
+    while (!text.empty() && text.back() == ' ') text.pop_back();
+    if (text.empty()) return false;
+    channel = number - 1;
+    name = text;
+    return true;
+}
+
+// Reads the device names file into `names`, one per channel. A later line for a channel wins,
+// and of a line too long for the buffer only the start is used.
+inline void readDeviceNames(FILE *f, std::string (&names)[16])
+{
+    char line[128];
+    bool start = true;  // `line` begins a line of the file
+    while (fgets(line, sizeof line, f)) {
+        int channel;
+        std::string name;
+        if (start && parseDeviceLine(line, channel, name)) names[channel] = name;
+        start = strchr(line, '\n') != nullptr;
+    }
 }
 
 // What a note sends, as far as the "same as last time" check goes.

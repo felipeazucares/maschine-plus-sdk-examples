@@ -3,7 +3,8 @@
 
 // Pac-Midi: each incoming note sends Bank Select + Program Change to external gear.
 // Note number = program. The Bank knob sets the bank; velocity is ignored. With Patches/Bank
-// below 128, the notes run on through the banks instead (see targetFor()).
+// below 128, the notes run on through the banks instead (see targetFor()). Channels can be given
+// device names in pacmidi-devices.txt on the SD card.
 #include "PacMidiMap.h"
 
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"  // must come first
@@ -23,6 +24,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -46,6 +48,25 @@ constexpr const char *kVersionText = LAB_PLUGIN_VERSION;
 // same instant as the Bank Select. Not yet tested on a MiniFreak: tune it there.
 constexpr long kMessageGapNs = 2'000'000;
 
+// Optional, written by the user: a line "channel=name" for each device (#1).
+constexpr const char *kDevicesPath = "/run/media/mmcblk0p1/pacmidi-devices.txt";
+
+// Last PC: "-", then a number up to 16383. It makes its text when asked, rather than holding a
+// list of 16385 strings.
+class NumberReadout : public Parameter {
+public:
+    NumberReadout(const TChar *title, ParamID id)
+        : Parameter(title, id, nullptr, 0, kChoices[kLast] - 1, ParameterInfo::kCanAutomate) {}
+
+    void toString(ParamValue normalized, String128 string) const override {
+        const int i = step(normalized, kChoices[kLast]);
+        UString(string, 128).fromAscii(i == 0 ? "-" : std::to_string(i - 1).c_str());
+    }
+
+    // A readout: typed text sets nothing.
+    bool fromString(const TChar *, ParamValue &) const override { return false; }
+};
+
 class Plugin : public SingleComponentEffect {
 public:
     static FUnknown *createInstance(void *) { return static_cast<IAudioProcessor *>(new Plugin); }
@@ -55,15 +76,13 @@ public:
         if (r != kResultOk) return r;
         addAudioOutput(STR16("Out"), SpeakerArr::kStereo);
         addEventInput(STR16("Notes"), 16);
-        addParameter(numbers(STR16("Channel"), kChannel, nullptr, 1, 16));
+        addParameter(channels());
         addParameter(numbers(STR16("Bank"), kBank, "Off", 1, 128));
         addParameter(numbers(STR16("Bank LSB"), kBankLsb, "Off", 0, 127));
         auto *out = new StringListParameter(STR16("Output"), kOutput);
         out->appendString(STR16("DIN"));
         out->appendString(STR16("USB"));
         addParameter(out);
-        addParameter(numbers(STR16("Last PC"), kLast, "-", 0, 127,
-                             ParameterInfo::kIsReadOnly | ParameterInfo::kIsList));
         auto *gap = new StringListParameter(STR16("Min Gap"), kMinGap);
         for (int ms : kMinGapMs) {
             char text[16];
@@ -79,10 +98,17 @@ public:
         addParameter(numbers(STR16("Patches/Bank"), kPerBank, nullptr, 1, 128));
         // #13: shows which build is installed. Maschine+ leaves read-only parameters off its
         // displays, so this is an ordinary knob whose choices all read the same: turning it
-        // changes nothing. Registered last, so that it lands on the 8th knob.
+        // changes nothing. Registered so that it lands on the 8th knob.
         auto *ver = new StringListParameter(STR16("Version"), kVersion);
         for (int i = 0; i < kChoices[kVersion]; ++i) appendText(ver, kVersionText);
         addParameter(ver);
+        // The second page of knobs (#11). Last PC only shows what was sent, but is not marked
+        // read-only, or Maschine+ would leave it off; process() puts it back if it is turned.
+        parameters.addParameter(new NumberReadout(STR16("Last PC"), kLast));
+        auto *numbering = new StringListParameter(STR16("Numbering"), kNumbering);
+        appendText(numbering, "Program");
+        appendText(numbering, "Global");
+        addParameter(numbering);
 
         if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) {
             seq = nullptr;
@@ -135,6 +161,7 @@ public:
             value[id].store(step(values[id], kChoices[id]), std::memory_order_relaxed);
             setParamNormalized(id, normal(value[id].load(std::memory_order_relaxed), kChoices[id]));
         }
+        refreshLast.store(true, std::memory_order_release);  // Numbering may have changed
         return kResultOk;
     }
 
@@ -150,6 +177,9 @@ public:
         for (long &t : retryIn) t = std::max(0L, t - data.numSamples);
         pacer.advance(data.numSamples);
 
+        // Last PC needs reporting again
+        bool refresh = refreshLast.exchange(false, std::memory_order_acquire);
+
         // Only the last point of each parameter in the block counts, and it applies before the
         // block's notes, whatever its sample offset: a Bank change and a note in the same block
         // use the new bank.
@@ -160,10 +190,17 @@ public:
                 int32 offset; ParamValue v;
                 if (q->getPoint(q->getPointCount() - 1, offset, v) != kResultTrue) continue;
                 const ParamID id = q->getParameterId();
+                // Only a value that differs, so that a host that sends a report back does not
+                // start a loop.
+                if ((id == kLast || id == kNumbering) &&
+                    step(v, kChoices[id]) != value[id].load(std::memory_order_relaxed))
+                    refresh = true;
                 if (id < kParamCount && id != kLast && id != kVersion)
                     value[id].store(step(v, kChoices[id]), std::memory_order_relaxed);
             }
         }
+
+        if (refresh) showLast(data, 0);
 
         // A note that was held back for Min Gap goes first, once its time has come.
         int held;
@@ -233,10 +270,37 @@ private:
                        to.bank,
                        value[kBankLsb].load(std::memory_order_relaxed), to.program};
         if (pacer.isRepeat(key, value[kChangeOnly].load(std::memory_order_relaxed) == 1)) return;
-        if (send(to)) pacer.sent(key);
-        else pacer.failed();
-        value[kLast].store(to.program + 1, std::memory_order_relaxed);
+        if (!send(to)) {
+            pacer.failed();
+            return;
+        }
+        pacer.sent(key);
+        lastSent = to;
+        lastPerBank = value[kPerBank].load(std::memory_order_relaxed) + 1;
+        showLast(data, offset);
+    }
+
+    // Puts the last note's number, as Numbering has it, into Last PC and tells the host.
+    void showLast(ProcessData &data, int32 offset) {
+        const bool global = value[kNumbering].load(std::memory_order_relaxed) == 1;
+        value[kLast].store(lastShown(lastSent, lastPerBank, global), std::memory_order_relaxed);
         report(data, offset);
+    }
+
+    // The Channel knob: 1..16, each with its device's name if the file on the SD card has one.
+    // Read once, when the plug-in is loaded, and never on the audio thread.
+    static StringListParameter *channels() {
+        std::string names[16];
+        if (FILE *f = fopen(kDevicesPath, "r")) {
+            readDeviceNames(f, names);
+            fclose(f);
+        }
+        auto *p = new StringListParameter(STR16("Channel"), kChannel);
+        for (int i = 0; i < 16; ++i) {
+            const std::string number = std::to_string(i + 1);
+            appendText(p, (names[i].empty() ? number : number + " " + names[i]).c_str());
+        }
+        return p;
     }
 
     static StringListParameter *numbers(const TChar *title, ParamID id, const char *off,
@@ -413,9 +477,12 @@ private:
     // (process), hence atomic.
     std::atomic<int> value[kParamCount] = {kDefaults[0], kDefaults[1], kDefaults[2], kDefaults[3],
                                            kDefaults[4], kDefaults[5], kDefaults[6], kDefaults[7],
-                                           kDefaults[8]};
-    // Cached ALSA destinations for DIN (0) and USB (1), found outside the audio path.
+                                           kDefaults[8], kDefaults[9]};
+    std::atomic<bool> refreshLast {false};  // set by setState, taken by process
+    Target lastSent {};  // what Last PC shows; audio thread only
+    int lastPerBank = 0;  // 0 until a note has been sent
     Pacer pacer;  // audio thread only (and setActive, which the host does not overlap with it)
+    // Cached ALSA destinations for DIN (0) and USB (1), found outside the audio path.
     snd_seq_addr_t dest[2] {};
     bool destOk[2] = {false, false};
     long retryIn[2] = {0, 0};  // samples until a missing output is searched for again
