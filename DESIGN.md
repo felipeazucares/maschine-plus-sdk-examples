@@ -8,7 +8,7 @@ Pac-Midi turns each note Maschine+ sends into a Bank Select and Program Change m
 
 ## Parameters
 
-Eight parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no editor).
+Nine parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no editor).
 
 | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- |
@@ -20,6 +20,7 @@ Eight parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no
 | Min Gap | Off, 10, 20, 50, 100, 200, 500, 1000 ms | 100 ms | Minimum spacing between program changes; a note that arrives sooner is held and replaces any note already held |
 | Change Only | Off, On | On | Suppresses a resend when output, channel, bank and program all match the last message sent |
 | Version | the build's version, or the same text plus " DBG", read-only | – | Which build is installed; shows " DBG" only in a `PACMIDI_DEBUG_LOG` build (#13) |
+| Patches/Bank | 1–128 | 128 | How many patches the synth has in a bank; below 128, the notes run on through the banks (#12) |
 
 Channel sets which device and part hears the messages; Bank and Bank LSB set which bank a Program Change’s number is read within on that device.
 
@@ -34,6 +35,19 @@ Each note becomes up to three messages, always in this order:
 Example: a MiniFreak’s bank 4 is CC#0 = 3, so Bank knob = 4 sends CC#0 = 3; a note at pitch 127 then sends Program Change 127.
 
 Consecutive messages of one note are spaced by a fixed gap (coded as 2 ms, `kMessageGapNs`) so a synth does not drop a Program Change arriving in the same instant as its Bank Select — see Known limitations for the measured gap.
+
+### Banks smaller than 128
+
+Some devices hold fewer than 128 patches in a bank; the Zoom G11 holds 4. With **Patches/Bank** (`N`) below 128, `targetFor()` splits the note number:
+
+- Bank Select: CC#0 = (Bank − 1) + note ÷ N, rounded down
+- Program Change: the remainder of note ÷ N
+
+With N = 4 and Bank = 1, note 9 sends CC#0 = 2 and Program Change 1. Bank Off counts as Bank 1, so a Bank Select is always sent. A note that would need CC#0 above 127 sends nothing. Last PC shows the program sent, not the note. At N = 128 the mapping is the one above.
+
+Patches/Bank is the ninth parameter, so expect it on the second page of knobs (not yet checked on a device).
+
+On the G11 in BANK mode, Bank LSB must also be set to something other than Off.
 
 ## Timing and repeat behavior
 
@@ -54,7 +68,7 @@ Ports are looked up by name, not client number (client numbers can change betwee
 
 ## State persistence
 
-Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. The eight parameter values are written in their table order (Last PC and Version are written too, but never restored on read — see Parameters); new parameters are meant to be added at the end of `PacMidiMap.h`’s parameter enum, so that a project saved by an older build still loads correctly in a newer one.
+Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. The nine parameter values are written in their table order (Last PC and Version are written too, but never restored on read — see Parameters); new parameters are meant to be added at the end of `PacMidiMap.h`’s parameter enum, so that a project saved by an older build still loads correctly in a newer one.
 
 ## Build, debug logging and test
 

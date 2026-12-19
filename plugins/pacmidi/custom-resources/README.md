@@ -3,7 +3,8 @@
 Shows the Program Change number on each pad in Keyboard mode when Pac-Midi is the focused
 plug-in, instead of the note name. Pac-Midi sends a note's Program Change as the note's own
 pitch, unchanged (see [../../../DESIGN.md](../../../DESIGN.md)), so the pad already carries the
-number it will send — this just prints it.
+number it will send — this just prints it. With **Patches/Bank** below 128, the pad still shows
+the note number, which is then not the Program Change sent (see DESIGN.md).
 
 Built for Maschine+ OS **3.7.3**. It's a Custom Resources overlay: Lua on the SD card that
 Maschine loads instead of its own built-in file, the same mechanism the SDK's own

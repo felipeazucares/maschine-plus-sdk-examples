@@ -365,7 +365,8 @@ end
 ------------------------------------------------------------------------------------------------------------------------
 -- Pac-Midi Custom Resources patch (see plugins/pacmidi/custom-resources/README.md): Pac-Midi sends a note's
 -- Program Change as the note's own pitch, unchanged, so the pad showing that pitch is already showing the PC
--- number it will send. isPacMidiFocused() names the condition the patch below checks before swapping the label.
+-- number it will send (except with Patches/Bank below 128: the pad then still shows the note number, not the PC).
+-- isPacMidiFocused() names the condition the patch below checks before swapping the label.
 -- pcall-wrapped: this runs on every pad refresh for every plug-in, so a firmware API this overlay guessed wrong
 -- about must fail safe here rather than break Keyboard mode for plug-ins that have nothing to do with Pac-Midi.
 function PadModeHelper.isPacMidiFocused()

@@ -7,6 +7,7 @@
 #include "PacMidiMap.h"
 
 #include <cstdio>
+#include <initializer_list>
 
 namespace {
 
@@ -74,7 +75,7 @@ void testDefaults()
     CHECK(kChannel == 0 && kBank == 1 && kBankLsb == 2 && kOutput == 3 && kLast == 4);
     // Version is read-only and added at the end (#13): two choices, the release label by
     // default. PacMidi.cpp picks the debug label instead only when PACMIDI_DEBUG_LOG is on.
-    CHECK(kVersion == 7 && kParamCount == 8);
+    CHECK(kVersion == 7);
     CHECK(kChoices[kVersion] == 2);
     CHECK(kDefaults[kVersion] == 0);
     // Every parameter has a real choice count and a default inside it: a short aggregate
@@ -82,6 +83,46 @@ void testDefaults()
     // rather than catch, so this is pinned down directly instead.
     for (unsigned id = 0; id < kParamCount; ++id)
         CHECK(kChoices[id] >= 2 && kDefaults[id] >= 0 && kDefaults[id] < kChoices[id]);
+}
+
+void testPatchesPerBank()
+{
+    // #12. Added after Version, so no saved ID moved. The default is 128 patches per bank.
+    CHECK(kPerBank == 8 && kParamCount == 9);
+    CHECK(kChoices[kPerBank] == 128 && kDefaults[kPerBank] + 1 == 128);
+
+    // 128 per bank changes nothing: the note is the program, and Off stays Off.
+    for (int bank : {0, 1, 128})
+        for (int note : {0, 9, 127}) {
+            Target t {-1, -1};
+            CHECK(targetFor(note, bank, 128, t) && t.bank == bank && t.program == note);
+        }
+
+    // The G11's 4 per bank. Bank is a choice index: 1 sends CC#0 = 0.
+    Target t {-1, -1};
+    CHECK(targetFor(3, 1, 4, t) && t.bank == 1 && t.program == 3);
+    CHECK(targetFor(4, 1, 4, t) && t.bank == 2 && t.program == 0);
+    CHECK(targetFor(9, 1, 4, t) && t.bank == 3 && t.program == 1);
+    // The Bank knob moves the window.
+    CHECK(targetFor(9, 10, 4, t) && t.bank == 12 && t.program == 1);
+    CHECK(targetFor(127, 1, 4, t) && t.bank == 32 && t.program == 3);
+    // Bank Off counts from bank 1.
+    CHECK(targetFor(9, 0, 4, t) && t.bank == 3 && t.program == 1);
+    CHECK(targetFor(0, 0, 4, t) && t.bank == 1 && t.program == 0);
+    // So Off and bank 1 send the same, and Change Only treats them as one program.
+    Target off {}, first {};
+    CHECK(targetFor(9, 0, 4, off) && targetFor(9, 1, 4, first));
+    CHECK((Key {0, 0, off.bank, 0, off.program} == Key {0, 0, first.bank, 0, first.program}));
+    // Just under 128 per bank already splits.
+    CHECK(targetFor(127, 1, 127, t) && t.bank == 2 && t.program == 0);
+    // 1 per bank: every note is its own bank.
+    CHECK(targetFor(127, 1, 1, t) && t.bank == 128 && t.program == 0);
+
+    // CC#0 stops at 127 (choice 128): a note past it has no target, and `t` is left alone.
+    CHECK(targetFor(3, 128, 4, t) && t.bank == 128 && t.program == 3);
+    t = {-1, -1};
+    CHECK(!targetFor(4, 128, 4, t) && t.bank == -1 && t.program == -1);
+    CHECK(!targetFor(127, 2, 1, t));
 }
 
 void testPacerGap()
@@ -149,6 +190,7 @@ int main()
     testStep();
     testMessages();
     testDefaults();
+    testPatchesPerBank();
     testPacerGap();
     testPacerOff();
     testPacerChangeOnly();

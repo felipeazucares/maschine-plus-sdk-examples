@@ -2,7 +2,8 @@
 // Copyright (c) 2026 inMusic NI GmbH
 
 // Pac-Midi: each incoming note sends Bank Select + Program Change to external gear.
-// Note number = program. The Bank knob sets the bank; velocity is ignored.
+// Note number = program. The Bank knob sets the bank; velocity is ignored. With Patches/Bank
+// below 128, the notes run on through the banks instead (see targetFor()).
 #include "PacMidiMap.h"
 
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"  // must come first
@@ -69,14 +70,14 @@ public:
         appendText(once, "Off");
         appendText(once, "On");
         addParameter(once);
-        // #13: the device otherwise has no way to show which build is installed. Registered
-        // last, matching its ID, so it lands on the 8th knob rather than displacing Min Gap
-        // and Change Only.
+        // #13: the device otherwise has no way to show which build is installed. Registered in
+        // ID order, so it lands on the 8th knob rather than displacing Min Gap and Change Only.
         auto *ver = new StringListParameter(STR16("Version"), kVersion, nullptr,
                                             ParameterInfo::kIsReadOnly | ParameterInfo::kIsList);
         appendText(ver, LAB_PLUGIN_VERSION);
         appendText(ver, LAB_PLUGIN_VERSION " DBG");
         addParameter(ver);
+        addParameter(numbers(STR16("Patches/Bank"), kPerBank, nullptr, 1, 128));
 #ifdef PACMIDI_DEBUG_LOG
         constexpr int kDebugVersionChoice = 1;  // the " DBG" text appended above
         value[kVersion].store(kDebugVersionChoice, std::memory_order_relaxed);
@@ -177,6 +178,10 @@ public:
                 if (events->getEvent(i, e) != kResultOk) continue;
                 if (e.type != Event::kNoteOnEvent || e.noteOn.velocity <= 0.f) continue;
                 if (e.noteOn.pitch < 0 || e.noteOn.pitch > 127) continue;
+                // A note past the last bank is ignored here, so that it does not replace a
+                // note that Min Gap is holding.
+                Target unused {};
+                if (!target(e.noteOn.pitch, unused)) continue;
                 if (pacer.onNote(e.noteOn.pitch, gapSamples()))
                     deliver(e.noteOn.pitch, data, e.sampleOffset);
             }
@@ -217,16 +222,23 @@ private:
         return static_cast<long>(ms * rate / 1000.0);
     }
 
+    bool target(int note, Target &out) const {
+        return targetFor(note, value[kBank].load(std::memory_order_relaxed),
+                         value[kPerBank].load(std::memory_order_relaxed) + 1, out);
+    }
+
     // Sends a note's messages, unless Change Only says the synth already has this program.
-    void deliver(int program, ProcessData &data, int32 offset) {
+    void deliver(int note, ProcessData &data, int32 offset) {
+        Target to;
+        if (!target(note, to)) return;  // the knobs moved while Min Gap held the note
         const Key key {value[kOutput].load(std::memory_order_relaxed),
                        value[kChannel].load(std::memory_order_relaxed),
-                       value[kBank].load(std::memory_order_relaxed),
-                       value[kBankLsb].load(std::memory_order_relaxed), program};
+                       to.bank,
+                       value[kBankLsb].load(std::memory_order_relaxed), to.program};
         if (pacer.isRepeat(key, value[kChangeOnly].load(std::memory_order_relaxed) == 1)) return;
-        if (send(program)) pacer.sent(key);
+        if (send(to)) pacer.sent(key);
         else pacer.failed();
-        value[kLast].store(program + 1, std::memory_order_relaxed);
+        value[kLast].store(to.program + 1, std::memory_order_relaxed);
         report(data, offset);
     }
 
@@ -321,7 +333,7 @@ private:
         return snd_seq_event_output_direct(seq, &ev);
     }
 
-    bool send(int program) {
+    bool send(const Target &to) {
         if (!seq || port < 0) return false;
         const int o = value[kOutput].load(std::memory_order_relaxed) == 1 ? 1 : 0;
         // Cached lookup. A missing output is searched for again at most once a second, so that
@@ -334,8 +346,8 @@ private:
 
         Message messages[3];
         const int count = messagesFor(value[kChannel].load(std::memory_order_relaxed),
-                                      value[kBank].load(std::memory_order_relaxed),
-                                      value[kBankLsb].load(std::memory_order_relaxed), program,
+                                      to.bank,
+                                      value[kBankLsb].load(std::memory_order_relaxed), to.program,
                                       messages);
         int result = 0;
         for (int i = 0; i < count && result >= 0; ++i) {
@@ -403,7 +415,8 @@ private:
     // Choice index per parameter. Written by the host thread (setState) and the audio thread
     // (process), hence atomic.
     std::atomic<int> value[kParamCount] = {kDefaults[0], kDefaults[1], kDefaults[2], kDefaults[3],
-                                           kDefaults[4], kDefaults[5], kDefaults[6], kDefaults[7]};
+                                           kDefaults[4], kDefaults[5], kDefaults[6], kDefaults[7],
+                                           kDefaults[8]};
     // Cached ALSA destinations for DIN (0) and USB (1), found outside the audio path.
     Pacer pacer;  // audio thread only (and setActive, which the host does not overlap with it)
     snd_seq_addr_t dest[2] {};
