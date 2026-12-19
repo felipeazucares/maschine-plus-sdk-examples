@@ -52,6 +52,13 @@ All work now lives on `main`.
 - [x] `cmake`, `ninja`, `poppler` installed via Homebrew on the Mac doing this work (needed for
       the Docker build path and for reading a PDF manual respectively); no SDK `host` preset
       here, since this machine has only Xcode Command Line Tools, not full Xcode.
+- [x] Patches/Bank parameter (#12), 2026-12-19, on branch `patches-per-bank`, uncommitted: 1-128,
+      default 128 (unchanged behaviour). Below 128 the note splits into CC#0 and PC; Bank Off
+      counts from bank 1; a note past CC#0 127 sends nothing; Last PC shows the program sent.
+      Test-first. Critic: Opus (stronger than the Sonnet worker, below the Fable tier; no override
+      set): 6 low findings, all applied (the double `targetFor()` call was kept on purpose).
+      Docker build: validator 47/47, common_tests + pacmidi_tests pass. User reports it
+      "works great" on hardware (2026-12-19).
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
@@ -68,8 +75,6 @@ All work now lives on `main`.
 - [ ] Option to display patch numbers as a bank-inclusive global number, not just raw 0-127
       (#11); a follow-up suggests exposing this as a panel preset picker (#2) rather than manual
       entry.
-- [ ] #12's real gap -- Pac-Midi's one-note-per-patch model doesn't fit a device whose per-bank
-      program space is smaller than 128 -- has no proposed fix yet, just the diagnosis.
 
 ## Not done / indeterminate
 - #13's Version parameter is implemented and build-verified, but not yet installed or checked
