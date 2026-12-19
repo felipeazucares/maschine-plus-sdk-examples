@@ -19,6 +19,10 @@ include(AddPlugin)
 add_subdirectory(common)
 add_subdirectory(plugins/zacken)
 add_subdirectory(plugins/spur)
+# Pac-Midi talks to ALSA, which only Linux has.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(plugins/pacmidi)
+endif()
 
 if(LAB_BUILD_TOOLS)
     add_subdirectory(tools/vst3render)

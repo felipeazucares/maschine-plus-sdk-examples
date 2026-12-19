@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 inMusic NI GmbH
+
+// Tests of Pac-Midi's mapping. Same style as common_tests: a failed CHECK prints its line, and
+// the exit status is the number of failures.
+
+#include "PacMidiMap.h"
+
+#include <cstdio>
+
+namespace {
+
+int failures = 0;
+
+#define CHECK(condition) \
+    do { \
+        if (!(condition)) { \
+            printf("%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #condition); \
+            ++failures; \
+        } \
+    } while (false)
+
+using namespace pacmidi;
+
+void testStep()
+{
+    // Every choice index survives the trip through its normalized value.
+    for (unsigned id = 0; id < kParamCount; ++id)
+        for (int i = 0; i < kChoices[id]; ++i)
+            CHECK(step(normal(i, kChoices[id]), kChoices[id]) == i);
+    // Out-of-range values from a host are limited.
+    CHECK(step(-0.5, 16) == 0);
+    CHECK(step(1.0, 16) == 15);
+    CHECK(step(7.0, 16) == 15);
+}
+
+void testMessages()
+{
+    Message m[3];
+    // Bank 1 (CC#0 = 0) on channel 1, LSB off: Bank Select, then the program.
+    int n = messagesFor(0, 1, 0, 42, m);
+    CHECK(n == 2);
+    CHECK(m[0].kind == Message::Controller && m[0].number == 0 && m[0].value == 0 && m[0].channel == 0);
+    CHECK(m[1].kind == Message::ProgramChange && m[1].value == 42 && m[1].channel == 0);
+
+    // MiniFreak bank 4 is CC#0 = 3: choice index 4.
+    n = messagesFor(9, 4, 0, 127, m);
+    CHECK(n == 2 && m[0].value == 3 && m[0].channel == 9 && m[1].value == 127);
+
+    // Both bank bytes: MSB first, then LSB, then the program.
+    n = messagesFor(2, 6, 11, 5, m);
+    CHECK(n == 3);
+    CHECK(m[0].number == 0 && m[0].value == 5);
+    CHECK(m[1].number == 32 && m[1].value == 10);
+    CHECK(m[2].kind == Message::ProgramChange && m[2].value == 5);
+
+    // Bank Off and LSB Off: the program alone.
+    n = messagesFor(0, 0, 0, 0, m);
+    CHECK(n == 1 && m[0].kind == Message::ProgramChange && m[0].value == 0);
+
+    // LSB without a bank: only the LSB and the program.
+    n = messagesFor(0, 0, 3, 1, m);
+    CHECK(n == 2 && m[0].number == 32 && m[0].value == 2);
+}
+
+void testDefaults()
+{
+    // Min Gap starts at 100 ms and Change Only starts on.
+    CHECK(kMinGapMs[kDefaults[kMinGap]] == 100);
+    CHECK(kMinGapMs[0] == 0);
+    CHECK(kDefaults[kChangeOnly] == 1);
+    CHECK(kChoices[kMinGap] == 8 && kChoices[kChangeOnly] == 2);
+    // The saved IDs did not move when the parameters were added.
+    CHECK(kChannel == 0 && kBank == 1 && kBankLsb == 2 && kOutput == 3 && kLast == 4);
+}
+
+void testPacerGap()
+{
+    const long gap = 4800;   // 100 ms at 48 kHz
+    Pacer p;
+    int held = -1;
+    // The first note goes out at once.
+    CHECK(p.onNote(60, gap));
+    p.sent({0, 0, 1, 0, 60});
+    // Notes that follow within the gap are held, and the newest one wins.
+    p.advance(1000);
+    CHECK(!p.onNote(61, gap));
+    CHECK(!p.onNote(62, gap));
+    CHECK(!p.takeDue(gap, held));
+    p.advance(3000);
+    CHECK(!p.takeDue(gap, held));
+    // Once the gap has passed since the last send, the held note is due, once.
+    p.advance(800);
+    CHECK(p.takeDue(gap, held) && held == 62);
+    CHECK(!p.takeDue(gap, held));
+    // A note after a long pause goes out at once.
+    p.sent({0, 0, 1, 0, 62});
+    p.advance(gap);
+    CHECK(p.onNote(70, gap));
+}
+
+void testPacerOff()
+{
+    // A gap of 0 holds nothing, even for notes in the same block.
+    Pacer p;
+    for (int n = 60; n < 64; ++n) {
+        CHECK(p.onNote(n, 0));
+        p.sent({0, 0, 1, 0, n});
+    }
+    int held = -1;
+    CHECK(!p.takeDue(0, held));
+}
+
+void testPacerChangeOnly()
+{
+    Pacer p;
+    const Key a {0, 0, 1, 0, 10};
+    CHECK(!p.isRepeat(a, true));         // nothing sent yet
+    p.sent(a);
+    CHECK(p.isRepeat(a, true));          // same program again: skipped
+    CHECK(!p.isRepeat(a, false));        // with the guard off, it is sent
+    CHECK(!p.isRepeat({0, 0, 1, 0, 11}, true));   // another program
+    CHECK(!p.isRepeat({1, 0, 1, 0, 10}, true));   // another output
+    CHECK(!p.isRepeat({0, 1, 1, 0, 10}, true));   // another channel
+    CHECK(!p.isRepeat({0, 0, 2, 0, 10}, true));   // another bank
+    CHECK(!p.isRepeat({0, 0, 1, 5, 10}, true));   // another bank LSB
+    // A failed send, or a new start, forgets what the synth has.
+    p.failed();
+    CHECK(!p.isRepeat(a, true));
+    p.sent(a);
+    p.forget();
+    CHECK(!p.isRepeat(a, true));
+}
+
+} // namespace
+
+int main()
+{
+    testStep();
+    testMessages();
+    testDefaults();
+    testPacerGap();
+    testPacerOff();
+    testPacerChangeOnly();
+    printf(failures ? "%d CHECK(s) failed\n" : "all tests passed\n", failures);
+    return failures;
+}
