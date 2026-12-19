@@ -52,7 +52,7 @@ All work now lives on `main`.
 - [x] `cmake`, `ninja`, `poppler` installed via Homebrew on the Mac doing this work (needed for
       the Docker build path and for reading a PDF manual respectively); no SDK `host` preset
       here, since this machine has only Xcode Command Line Tools, not full Xcode.
-- [x] Patches/Bank parameter (#12), 2026-12-19, on branch `patches-per-bank`, uncommitted: 1-128,
+- [x] Patches/Bank parameter (#12), 2026-12-19, PR #14 merged into `main` (282db7c), #12 closed: 1-128,
       default 128 (unchanged behaviour). Below 128 the note splits into CC#0 and PC; Bank Off
       counts from bank 1; a note past CC#0 127 sends nothing; Last PC shows the program sent.
       Test-first. Critic: Opus (stronger than the Sonnet worker, below the Fable tier; no override
