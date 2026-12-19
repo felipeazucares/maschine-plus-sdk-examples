@@ -2,8 +2,9 @@
 
 Pac-Midi (plugins/pacmidi): a Maschine+ VST3 plug-in that turns each note into Bank Select
 (CC#0, plus CC#32 from Bank LSB) and a Program Change, sent via ALSA to DIN or USB.
-Branch `pacmidi`, pushed to the fork felipeazucares/maschine-plus-sdk-examples (never to NI).
-PR #10 open (pacmidi -> main).
+Was on branch `pacmidi` (fork felipeazucares/maschine-plus-sdk-examples, never NI); PR #10
+merged into `main` (33ee08b, 2026-12-19) and the branch deleted, both locally and on the fork.
+All work now lives on `main`.
 
 ## Done and verified (2026-12-18)
 - [x] Docker build, VST3 validator (47/47) and ctest (common_tests, pacmidi_tests) pass.
@@ -18,8 +19,8 @@ PR #10 open (pacmidi -> main).
 - [x] DESIGN.md written: parameters, MIDI message mapping, timing/repeat behavior, output
       routing, state format, build/test, known limitations, feature requests. Committed (4c2590b)
       and pushed.
-- [x] PR #10 opened (pacmidi -> main); every item below and both feature requests filed as
-      GitHub issues #1-9 (3 enhancement, 2 bug, 4 question).
+- [x] PR #10 opened, then merged (33ee08b): every item below and both feature requests filed as
+      GitHub issues #1-9 (3 enhancement, 2 bug, 4 question); #7 since closed, verified (below).
 - [x] Lua Custom Resources showing PC instead of note names (#7): verified on a real Maschine+
       (2026-12-19) — pads show the PC number, not the note name, when Pac-Midi is focused.
       `plugins/pacmidi/custom-resources/`: a Custom Resources overlay patches the built-in
@@ -48,4 +49,4 @@ PR #10 open (pacmidi -> main).
       loaded on another machine, so `docker load` is unverified.
 
 ## Not done / indeterminate
-- PR #10 is open and unmerged; mergeable, no CI configured on this repo to wait on.
+- Nothing is mid-flight. Working tree on `main` is clean.
