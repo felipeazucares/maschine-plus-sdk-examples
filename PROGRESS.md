@@ -63,17 +63,20 @@ All work now lives on `main`.
       displays (so Last PC had never appeared either). Version is now an ordinary knob whose two
       choices read the same; confirmed working on the device by the user.
 - [x] Numbering (#11, Last PC only) and device names (#1), 2026-12-19, on branch
-      `names-and-numbering`. Last PC is now on knob page 2 with Numbering
+      `names-and-numbering`, merged into `main` by PR #15 (cb0344c). Last PC is now on knob page 2 with Numbering
       (Program/Global); channel names come from `pacmidi-devices.txt` on the SD card.
       Test-first. Critic: Opus (stronger than the Sonnet worker, below the Fable tier; no override
       set): 10 findings (3 medium, 7 low), applied except two: Last PC keeps kCanAutomate (it
       might be hidden again without it), and the name width is only documented. Docker build:
       validator 47/47, common_tests + pacmidi_tests pass. Not yet checked on the device.
-- [x] Name knobs and per-channel settings (#1), 2026-12-19, on top of PR #15: page 2 spells the
+- [x] Name knobs and per-channel settings (#1), 2026-12-19, merged in PR #15 (cb0344c), which closed #1 and #13: page 2 spells the
       selected channel's name (8 letters); its name, Bank LSB and Patches/Bank are saved by the
       plug-in to `pacmidi-devices.txt`. Last PC and Numbering moved to page 3. The version is now
       0.4.N, counting up each configure (0.4.2). Docker build: validator 47/47, both test
       programs pass. User reports "all good" on the device. Not run through the critic.
+- [x] Keyboard mode on 0.4.2: the pads would not go below 11 because the group's root note was B-2
+      (note 11), with OCTAVE- greyed out. SEMITONE- down to C-2 reaches 0; a Maschine setting, not
+      a Pac-Midi fault (advice given, result not reported).
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
