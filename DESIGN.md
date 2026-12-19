@@ -8,7 +8,7 @@ Pac-Midi turns each note Maschine+ sends into a Bank Select and Program Change m
 
 ## Parameters
 
-Nine parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no editor).
+Nine parameters (Pac-Midi has no editor). Maschine+ leaves read-only parameters off its displays, so Last PC does not appear there; the other eight fit one page of knobs, with Patches/Bank on the seventh and Version on the eighth.
 
 | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ Nine parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no 
 | Last PC | 0–127, read-only | – | Last Program Change number sent; reported back to the host display |
 | Min Gap | Off, 10, 20, 50, 100, 200, 500, 1000 ms | 100 ms | Minimum spacing between program changes; a note that arrives sooner is held and replaces any note already held |
 | Change Only | Off, On | On | Suppresses a resend when output, channel, bank and program all match the last message sent |
-| Version | the build's version, or the same text plus " DBG", read-only | – | Which build is installed; shows " DBG" only in a `PACMIDI_DEBUG_LOG` build (#13) |
+| Version | the build's version, plus " DBG" in a `PACMIDI_DEBUG_LOG` build | – | Which build is installed; turning the knob changes nothing (#13) |
 | Patches/Bank | 1–128 | 128 | How many patches the synth has in a bank; below 128, the notes run on through the banks (#12) |
 
 Channel sets which device and part hears the messages; Bank and Bank LSB set which bank a Program Change’s number is read within on that device.
@@ -44,8 +44,6 @@ Some devices hold fewer than 128 patches in a bank; the Zoom G11 holds 4. With *
 - Program Change: the remainder of note ÷ N
 
 With N = 4 and Bank = 1, note 9 sends CC#0 = 2 and Program Change 1. Bank Off counts as Bank 1, so a Bank Select is always sent. A note that would need CC#0 above 127 sends nothing. Last PC shows the program sent, not the note. At N = 128 the mapping is the one above.
-
-Patches/Bank is the ninth parameter, so expect it on the second page of knobs (not yet checked on a device).
 
 On the G11 in BANK mode, Bank LSB must also be set to something other than Off.
 

@@ -73,8 +73,7 @@ void testDefaults()
     CHECK(kChoices[kMinGap] == 8 && kChoices[kChangeOnly] == 2);
     // The saved IDs did not move when the parameters were added.
     CHECK(kChannel == 0 && kBank == 1 && kBankLsb == 2 && kOutput == 3 && kLast == 4);
-    // Version is read-only and added at the end (#13): two choices, the release label by
-    // default. PacMidi.cpp picks the debug label instead only when PACMIDI_DEBUG_LOG is on.
+    // Version was added at the end (#13): two choices that read the same.
     CHECK(kVersion == 7);
     CHECK(kChoices[kVersion] == 2);
     CHECK(kDefaults[kVersion] == 0);

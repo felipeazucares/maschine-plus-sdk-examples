@@ -36,6 +36,12 @@ constexpr const char *kName = "Pac-Midi";
 constexpr uint32_t kStateMagic = lab::vst::stateMagic('P', 'M', 'I', 'D');
 constexpr uint32_t kStateVersion = 1;
 
+#ifdef PACMIDI_DEBUG_LOG
+constexpr const char *kVersionText = LAB_PLUGIN_VERSION " DBG";
+#else
+constexpr const char *kVersionText = LAB_PLUGIN_VERSION;
+#endif
+
 // Gap between the messages of one note. Some synths drop a Program Change that arrives in the
 // same instant as the Bank Select. Not yet tested on a MiniFreak: tune it there.
 constexpr long kMessageGapNs = 2'000'000;
@@ -70,20 +76,13 @@ public:
         appendText(once, "Off");
         appendText(once, "On");
         addParameter(once);
-        // #13: the device otherwise has no way to show which build is installed. Registered in
-        // ID order, so it lands on the 8th knob rather than displacing Min Gap and Change Only.
-        auto *ver = new StringListParameter(STR16("Version"), kVersion, nullptr,
-                                            ParameterInfo::kIsReadOnly | ParameterInfo::kIsList);
-        appendText(ver, LAB_PLUGIN_VERSION);
-        appendText(ver, LAB_PLUGIN_VERSION " DBG");
-        addParameter(ver);
         addParameter(numbers(STR16("Patches/Bank"), kPerBank, nullptr, 1, 128));
-#ifdef PACMIDI_DEBUG_LOG
-        constexpr int kDebugVersionChoice = 1;  // the " DBG" text appended above
-        value[kVersion].store(kDebugVersionChoice, std::memory_order_relaxed);
-        ver->getInfo().defaultNormalizedValue = normal(kDebugVersionChoice, kChoices[kVersion]);
-        ver->setNormalized(normal(kDebugVersionChoice, kChoices[kVersion]));
-#endif
+        // #13: shows which build is installed. Maschine+ leaves read-only parameters off its
+        // displays, so this is an ordinary knob whose choices all read the same: turning it
+        // changes nothing. Registered last, so that it lands on the 8th knob.
+        auto *ver = new StringListParameter(STR16("Version"), kVersion);
+        for (int i = 0; i < kChoices[kVersion]; ++i) appendText(ver, kVersionText);
+        addParameter(ver);
 
         if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) {
             seq = nullptr;
@@ -122,10 +121,8 @@ public:
     }
 
     // Knob settings are saved with the Maschine project, in the repository's state format.
-    // Last PC and Version are output only: written below like every other parameter (the
-    // format has no per-parameter exception), but never restored from a saved state -- Version
-    // in particular must stay whatever this build actually is, not whatever an older project
-    // happened to save.
+    // Last PC is output only and Version has nothing to set: both are written below like every
+    // other parameter (the format has no per-parameter exception), but never restored.
     tresult PLUGIN_API setState(IBStream *stream) override {
         std::array<double, kParamCount> values;
         for (unsigned id = 0; id < kParamCount; ++id) values[id] = normal(kDefaults[id], kChoices[id]);
