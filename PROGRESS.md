@@ -73,7 +73,9 @@ All work now lives on `main`.
 
 ## Not done / indeterminate
 - #13's Version parameter is implemented and build-verified, but not yet installed or checked
-  on the real Maschine+.
+  on the real Maschine+. An install (tar build/docker/VST3/Release/PacMidi.vst3 over ssh, then
+  Custom VSTs RESCAN on the device) was handed to the user to run this session; not confirmed
+  complete before the session ended.
 - #3: cause still not confirmed, and may have recurred this session (above) -- next time it
   happens, check the installed build before power-cycling (`strings .../PacMidi.so | grep
   pacmidi.log`; a hit means debug).
