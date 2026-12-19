@@ -32,21 +32,48 @@ All work now lives on `main`.
       "Custom Resources" name for the same feature; the README now says so. Also answers the
       Pac-Man panel (#2) via `PanelPage.lua`'s own `ParameterCache` mechanism, documented in the
       same research (see #7 comments).
+- [x] Zoom G11 Bank Select researched (#12): BANK program-change-receive mode needs CC#32
+      present (any value) before it responds at all, and even then addresses only 4 patches per
+      Bank Select value (the G11's own "bank" = 4 patch memories, 125 banks = 500 patches
+      exactly, per its manual) -- not the usual ~128. Confirmed on real hardware. A genuine gap
+      in Pac-Midi's one-note-per-patch model for devices like this, not a bug in what Pac-Midi
+      sends; filed as #12 with the full reasoning.
+- [x] Version parameter added (#13): a new read-only 8th parameter shows the build's version
+      (`LAB_PLUGIN_VERSION`), or the same text plus " DBG" in a `PACMIDI_DEBUG_LOG` build --
+      previously the only way to tell was SSH + `strings | grep pacmidi.log`. Test-first
+      (`tests/pacmidi_tests.cpp`), critiqued (6 findings: wrong registration order displacing
+      Min Gap/Change Only, a parameter-change leak that could desync it, a too-narrow test, a
+      stale DESIGN.md table, a self-contradicting comment, an unnamed magic index -- all applied
+      and re-confirmed resolved), verified green (`docker run --rm -v "$PWD":/src
+      maschine-plus-sdk`: validator 47/47, common_tests + pacmidi_tests both pass). Not yet
+      installed/checked on the real device.
+- [x] Docker image loaded from ~/Desktop/maschine-plus-sdk.tar.gz on this machine and used for
+      the above build -- `docker load` now verified, not just the save.
+- [x] `cmake`, `ninja`, `poppler` installed via Homebrew on the Mac doing this work (needed for
+      the Docker build path and for reading a PDF manual respectively); no SDK `host` preset
+      here, since this machine has only Xcode Command Line Tools, not full Xcode.
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
 - [ ] USB to a MiniFreak on the M+ USB host port: not tested (no host-port device seen yet). (#6)
-- [ ] The Bank Select to PC gap measures about 200 ms, not the coded 2 ms: not understood. (#4)
 - [ ] Earlier Maschine hang during fast live play with the DEBUG build (file writes in
-      process()): cause not confirmed; the release build has not hung. (#3)
+      process()): cause not confirmed; the release build has not hung. A Maschine+ hang was seen
+      again this session while testing the G11 (#12); build installed at the time (debug vs
+      release) was not confirmed before the reboot. (#3)
 - [ ] Reading patch names from the MiniFreak, VE-500, G11 (proprietary USB protocols). (#8)
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
 - [ ] Show which device a channel addresses (#1): not started.
 - [ ] Pac-Man-themed splash screen and panel via Lua (#2): not started; see the #7 note above for
       the panel mechanism it would use.
-
-- [x] Docker image saved to ~/Desktop/maschine-plus-sdk.tar.gz (1.6 GB, gzip test ok); not yet
-      loaded on another machine, so `docker load` is unverified.
+- [ ] Option to display patch numbers as a bank-inclusive global number, not just raw 0-127
+      (#11); a follow-up suggests exposing this as a panel preset picker (#2) rather than manual
+      entry.
+- [ ] #12's real gap -- Pac-Midi's one-note-per-patch model doesn't fit a device whose per-bank
+      program space is smaller than 128 -- has no proposed fix yet, just the diagnosis.
 
 ## Not done / indeterminate
-- Nothing is mid-flight. Working tree on `main` is clean.
+- #13's Version parameter is implemented and build-verified, but not yet installed or checked
+  on the real Maschine+.
+- #3: cause still not confirmed, and may have recurred this session (above) -- next time it
+  happens, check the installed build before power-cycling (`strings .../PacMidi.so | grep
+  pacmidi.log`; a hit means debug).

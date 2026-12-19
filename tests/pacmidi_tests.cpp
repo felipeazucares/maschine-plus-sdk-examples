@@ -72,6 +72,16 @@ void testDefaults()
     CHECK(kChoices[kMinGap] == 8 && kChoices[kChangeOnly] == 2);
     // The saved IDs did not move when the parameters were added.
     CHECK(kChannel == 0 && kBank == 1 && kBankLsb == 2 && kOutput == 3 && kLast == 4);
+    // Version is read-only and added at the end (#13): two choices, the release label by
+    // default. PacMidi.cpp picks the debug label instead only when PACMIDI_DEBUG_LOG is on.
+    CHECK(kVersion == 7 && kParamCount == 8);
+    CHECK(kChoices[kVersion] == 2);
+    CHECK(kDefaults[kVersion] == 0);
+    // Every parameter has a real choice count and a default inside it: a short aggregate
+    // initializer zero-fills a forgotten entry, which testStep's loops would pass vacuously
+    // rather than catch, so this is pinned down directly instead.
+    for (unsigned id = 0; id < kParamCount; ++id)
+        CHECK(kChoices[id] >= 2 && kDefaults[id] >= 0 && kDefaults[id] < kChoices[id]);
 }
 
 void testPacerGap()

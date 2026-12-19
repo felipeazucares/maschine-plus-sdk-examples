@@ -10,15 +10,20 @@
 
 namespace pacmidi {
 
-// The IDs are saved in projects: new parameters go at the end. kLast is output only.
-enum : unsigned { kChannel = 0, kBank, kBankLsb, kOutput, kLast, kMinGap, kChangeOnly, kParamCount };
+// The IDs are saved in projects: new parameters go at the end. kLast and kVersion are output
+// only.
+enum : unsigned { kChannel = 0, kBank, kBankLsb, kOutput, kLast, kMinGap, kChangeOnly, kVersion,
+                  kParamCount };
 
-// Number of choices per parameter. Bank and Bank LSB start with "Off".
-constexpr int kChoices[kParamCount] = {16, 129, 129, 2, 129, 8, 2};
+// Number of choices per parameter. Bank and Bank LSB start with "Off". Version has exactly two
+// choices, the plug-in's version and the same text with " DBG" appended: PacMidi.cpp picks the
+// second only in a PACMIDI_DEBUG_LOG build (#13 -- the device otherwise has no way to tell).
+constexpr int kChoices[kParamCount] = {16, 129, 129, 2, 129, 8, 2, 2};
 
 // The choice index of each parameter after a reset: channel 1, bank 1, LSB off, DIN, 100 ms
-// between program changes, repeats of the same program not sent.
-constexpr int kDefaults[kParamCount] = {0, 1, 0, 0, 0, 4, 1};
+// between program changes, repeats of the same program not sent, the release version text
+// (PacMidi.cpp overrides this one to 1 in a debug build).
+constexpr int kDefaults[kParamCount] = {0, 1, 0, 0, 0, 4, 1, 0};
 
 // Min Gap choices in milliseconds. The first one is Off.
 constexpr int kMinGapMs[8] = {0, 10, 20, 50, 100, 200, 500, 1000};

@@ -8,7 +8,7 @@ Pac-Midi turns each note Maschine+ sends into a Bank Select and Program Change m
 
 ## Parameters
 
-Seven parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no editor).
+Eight parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no editor).
 
 | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- |
@@ -19,6 +19,7 @@ Seven parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no
 | Last PC | 0–127, read-only | – | Last Program Change number sent; reported back to the host display |
 | Min Gap | Off, 10, 20, 50, 100, 200, 500, 1000 ms | 100 ms | Minimum spacing between program changes; a note that arrives sooner is held and replaces any note already held |
 | Change Only | Off, On | On | Suppresses a resend when output, channel, bank and program all match the last message sent |
+| Version | the build's version, or the same text plus " DBG", read-only | – | Which build is installed; shows " DBG" only in a `PACMIDI_DEBUG_LOG` build (#13) |
 
 Channel sets which device and part hears the messages; Bank and Bank LSB set which bank a Program Change’s number is read within on that device.
 
@@ -53,7 +54,7 @@ Ports are looked up by name, not client number (client numbers can change betwee
 
 ## State persistence
 
-Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. The seven parameter values are written in their table order; new parameters are meant to be added at the end of `PacMidiMap.h`’s parameter enum, so that a project saved by an older build still loads correctly in a newer one.
+Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. The eight parameter values are written in their table order (Last PC and Version are written too, but never restored on read — see Parameters); new parameters are meant to be added at the end of `PacMidiMap.h`’s parameter enum, so that a project saved by an older build still loads correctly in a newer one.
 
 ## Build, debug logging and test
 

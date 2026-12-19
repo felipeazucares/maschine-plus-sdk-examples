@@ -69,6 +69,20 @@ public:
         appendText(once, "Off");
         appendText(once, "On");
         addParameter(once);
+        // #13: the device otherwise has no way to show which build is installed. Registered
+        // last, matching its ID, so it lands on the 8th knob rather than displacing Min Gap
+        // and Change Only.
+        auto *ver = new StringListParameter(STR16("Version"), kVersion, nullptr,
+                                            ParameterInfo::kIsReadOnly | ParameterInfo::kIsList);
+        appendText(ver, LAB_PLUGIN_VERSION);
+        appendText(ver, LAB_PLUGIN_VERSION " DBG");
+        addParameter(ver);
+#ifdef PACMIDI_DEBUG_LOG
+        constexpr int kDebugVersionChoice = 1;  // the " DBG" text appended above
+        value[kVersion].store(kDebugVersionChoice, std::memory_order_relaxed);
+        ver->getInfo().defaultNormalizedValue = normal(kDebugVersionChoice, kChoices[kVersion]);
+        ver->setNormalized(normal(kDebugVersionChoice, kChoices[kVersion]));
+#endif
 
         if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) {
             seq = nullptr;
@@ -107,7 +121,10 @@ public:
     }
 
     // Knob settings are saved with the Maschine project, in the repository's state format.
-    // Last PC is output only and is not saved.
+    // Last PC and Version are output only: written below like every other parameter (the
+    // format has no per-parameter exception), but never restored from a saved state -- Version
+    // in particular must stay whatever this build actually is, not whatever an older project
+    // happened to save.
     tresult PLUGIN_API setState(IBStream *stream) override {
         std::array<double, kParamCount> values;
         for (unsigned id = 0; id < kParamCount; ++id) values[id] = normal(kDefaults[id], kChoices[id]);
@@ -116,7 +133,7 @@ public:
             return kResultFalse;
         // Only a state that read completely is applied.
         for (unsigned id = 0; id < kParamCount; ++id) {
-            if (id == kLast) continue;
+            if (id == kLast || id == kVersion) continue;
             value[id].store(step(values[id], kChoices[id]), std::memory_order_relaxed);
             setParamNormalized(id, normal(value[id].load(std::memory_order_relaxed), kChoices[id]));
         }
@@ -145,7 +162,7 @@ public:
                 int32 offset; ParamValue v;
                 if (q->getPoint(q->getPointCount() - 1, offset, v) != kResultTrue) continue;
                 const ParamID id = q->getParameterId();
-                if (id < kParamCount && id != kLast)
+                if (id < kParamCount && id != kLast && id != kVersion)
                     value[id].store(step(v, kChoices[id]), std::memory_order_relaxed);
             }
         }
@@ -386,7 +403,7 @@ private:
     // Choice index per parameter. Written by the host thread (setState) and the audio thread
     // (process), hence atomic.
     std::atomic<int> value[kParamCount] = {kDefaults[0], kDefaults[1], kDefaults[2], kDefaults[3],
-                                           kDefaults[4], kDefaults[5], kDefaults[6]};
+                                           kDefaults[4], kDefaults[5], kDefaults[6], kDefaults[7]};
     // Cached ALSA destinations for DIN (0) and USB (1), found outside the audio path.
     Pacer pacer;  // audio thread only (and setActive, which the host does not overlap with it)
     snd_seq_addr_t dest[2] {};
