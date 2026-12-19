@@ -41,11 +41,15 @@ Every other plug-in's Keyboard mode is unaffected.
    not `.../Custom/3.7.3/3.7.3/Scripts/...`. Merge if you already have an overlay there — this
    adds one file under `Scripts/Shared/Helpers/`, so it only conflicts if you already override
    that same file.
-2. On the device: **Settings → SYSTEM → ADVANCED → Custom Resources**, switch it on, press
-   **RELOAD**.
+2. On the device: **Settings → SYSTEM → ADVANCED → Scripts** (the SDK's own docs call this
+   feature "Custom Resources"; the on-device menu labels it "Scripts" — same switch-and-RELOAD
+   control, confirmed on a real Maschine+), switch it on, press **RELOAD**.
 3. Load Pac-Midi into a sound, switch the pads to Keyboard mode: each pad should show its PC
    number instead of its note name. Save your project first — a script error can restart
    Maschine (same caution as the SDK's own examples).
+
+Verified working on a real Maschine+ (2026-12-19): pads show the PC number, not the note name,
+when Pac-Midi is focused.
 
 ## Updating for a different Maschine+ OS version
 
