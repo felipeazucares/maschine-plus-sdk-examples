@@ -176,10 +176,10 @@ void testDeviceFile()
     for (int i = 0; i < 200; ++i) fputc('.', f);
     fputs("\n1=New\n16=Last", f);
     rewind(f);
-    std::string names[16];
-    readDeviceNames(f, names);
+    Device d[16];
+    readDevices(f, d);
     fclose(f);
-    CHECK(names[0] == "New" && names[1] == "ABCDEFGHIJKLMNOP" && names[2].empty() && names[15] == "Last");
+    CHECK(d[0].name == "New" && d[1].name == "ABCDEFGHIJKLMNOP" && d[2].name.empty() && d[15].name == "Last");
 }
 
 void testLastShown()
@@ -189,6 +189,60 @@ void testLastShown()
     CHECK(lastShown({0, 0}, 0, true) == 0);
     CHECK(lastShown({2, 0}, 128, false) == 1);
     CHECK(lastShown({2, 0}, 128, true) == 129);
+}
+
+void testSpelling()
+{
+    // The name knobs: blank, A-Z, 0-9 and "-".
+    CHECK(kAlphabetSize == 38 && kNameLetters == 8);
+    int letters[kNameLetters];
+    lettersOf("G11", letters);
+    CHECK(spellName(letters) == "G11" && letters[3] == 0 && letters[7] == 0);
+    // Lower case shows as capitals, what has no knob position as blank, and a ninth letter is left.
+    lettersOf("MiniFreak", letters);
+    CHECK(spellName(letters) == "MINIFREA");
+    lettersOf("a.b-9", letters);
+    CHECK(spellName(letters) == "A B-9");
+    lettersOf("", letters);
+    CHECK(spellName(letters).empty());
+    // Leading and trailing blanks are not part of a name.
+    const int spaced[kNameLetters] = {0, 1, 0, 2, 0, 0, 0, 0};
+    CHECK(spellName(spaced) == "A B");
+}
+
+void testSavedDevices()
+{
+    // What is written reads back. A channel with nothing saved takes no line; lsb and perBank
+    // are choice indices, written as the knobs read.
+    Device d[16];
+    d[0] = {"G11", 1, 3};        // LSB 0, 4 per bank
+    d[1] = {"", 0, -1};          // LSB Off, no name
+    d[15] = {"A B=C", -1, 127};
+    FILE *f = tmpfile();
+    CHECK(f);
+    if (!f) return;
+    CHECK(writeDevices(f, d));
+    rewind(f);
+    char text[128] = {};
+    CHECK(fread(text, 1, sizeof text - 1, f) > 0);
+    CHECK(std::string(text) == "1=G11\n1.lsb=0\n1.perbank=4\n2.lsb=off\n16=A B=C\n16.perbank=128\n");
+    rewind(f);
+    Device back[16];
+    readDevices(f, back);
+    fclose(f);
+    for (int i = 0; i < 16; ++i)
+        CHECK(back[i].name == d[i].name && back[i].lsb == d[i].lsb && back[i].perBank == d[i].perBank);
+}
+
+void testSettingLines()
+{
+    Device d[16];
+    CHECK(parseSettingLine("3.lsb=127\r\n", d) && d[2].lsb == 128);
+    CHECK(parseSettingLine("3.perbank=1", d) && d[2].perBank == 0);
+    for (const char *bad : {"3.lsb=128", "3.lsb=-1", "3.lsb=", "3.lsb=4x", "3.perbank=0", "3.perbank=129",
+                            "3.perbank=off", "17.lsb=1", "0.lsb=1", "3.bank=1", "3=x", "lsb=1"})
+        CHECK(!parseSettingLine(bad, d));
+    CHECK(d[2].lsb == 128 && d[2].perBank == 0 && d[2].name.empty());
 }
 
 void testPacerGap()
@@ -261,6 +315,9 @@ int main()
     testDeviceLines();
     testDeviceFile();
     testLastShown();
+    testSpelling();
+    testSavedDevices();
+    testSettingLines();
     testPacerGap();
     testPacerOff();
     testPacerChangeOnly();

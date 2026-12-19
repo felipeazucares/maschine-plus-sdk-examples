@@ -69,6 +69,11 @@ All work now lives on `main`.
       set): 10 findings (3 medium, 7 low), applied except two: Last PC keeps kCanAutomate (it
       might be hidden again without it), and the name width is only documented. Docker build:
       validator 47/47, common_tests + pacmidi_tests pass. Not yet checked on the device.
+- [x] Name knobs and per-channel settings (#1), 2026-12-19, on top of PR #15: page 2 spells the
+      selected channel's name (8 letters); its name, Bank LSB and Patches/Bank are saved by the
+      plug-in to `pacmidi-devices.txt`. Last PC and Numbering moved to page 3. The version is now
+      0.4.N, counting up each configure (0.4.2). Docker build: validator 47/47, both test
+      programs pass. User reports "all good" on the device. Not run through the critic.
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
@@ -83,8 +88,8 @@ All work now lives on `main`.
       the panel mechanism it would use.
 - [ ] #11: the Keyboard-mode pads still show note numbers, not global numbers: the overlay's Lua
       has no known way to read the plug-in's parameters.
-- [ ] Check on the device: page 2 shows Last PC and Numbering; names appear and fit the Channel
-      knob; whether Last PC gets recorded as automation.
+- [ ] Not separately confirmed on the device: whether Last PC gets recorded as automation, and
+      whether a reloaded project's old knob values can overwrite a newer saved name or setting.
 
 ## Not done / indeterminate
 - #3: cause still not confirmed, and may have recurred this session (above) -- next time it

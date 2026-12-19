@@ -139,18 +139,102 @@ inline bool parseDeviceLine(std::string_view line, int &channel, std::string &na
     return true;
 }
 
-// Reads the device names file into `names`, one per channel. A later line for a channel wins,
-// and of a line too long for the buffer only the start is used.
-inline void readDeviceNames(FILE *f, std::string (&names)[16])
+// What is saved for a channel's device. lsb and perBank are the knobs' choice indices, or -1
+// if not saved.
+struct Device
+{
+    std::string name;
+    int lsb = -1;
+    int perBank = -1;
+};
+
+// A setting line of the file, "channel.lsb=off|0..127" or "channel.perbank=1..128". False for
+// any other line, and then `devices` is not changed.
+inline bool parseSettingLine(std::string_view line, Device (&devices)[16])
+{
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' '))
+        line.remove_suffix(1);
+    // A number of up to three digits, or -1.
+    const auto number = [](std::string_view s) {
+        if (s.empty() || s.size() > 3) return -1;
+        int n = 0;
+        for (char c : s) {
+            if (c < '0' || c > '9') return -1;
+            n = n * 10 + (c - '0');
+        }
+        return n;
+    };
+    const auto dot = line.find('.'), equals = line.find('=');
+    if (dot == std::string_view::npos || equals == std::string_view::npos || equals < dot) return false;
+    const int channel = number(line.substr(0, dot));
+    if (channel < 1 || channel > 16) return false;
+    const std::string_view key = line.substr(dot + 1, equals - dot - 1), text = line.substr(equals + 1);
+    const int v = number(text);
+    if (key == "lsb" && (text == "off" || (v >= 0 && v <= 127))) {
+        devices[channel - 1].lsb = text == "off" ? 0 : v + 1;
+    } else if (key == "perbank" && v >= 1 && v <= 128) {
+        devices[channel - 1].perBank = v - 1;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// Reads the device names file into `devices`, one per channel. A later line wins, and of a
+// line too long for the buffer only the start is used.
+inline void readDevices(FILE *f, Device (&devices)[16])
 {
     char line[128];
     bool start = true;  // `line` begins a line of the file
     while (fgets(line, sizeof line, f)) {
         int channel;
         std::string name;
-        if (start && parseDeviceLine(line, channel, name)) names[channel] = name;
+        if (start && !parseSettingLine(line, devices) && parseDeviceLine(line, channel, name))
+            devices[channel].name = name;
         start = strchr(line, '\n') != nullptr;
     }
+}
+
+// The names are spelled on the device, one knob to a letter. The knobs are not saved in projects
+// (the names have their own file), so their IDs stay clear of the ones above.
+constexpr unsigned kLetterFirst = 100;
+constexpr int kNameLetters = 8;
+constexpr char kAlphabet[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+constexpr int kAlphabetSize = sizeof kAlphabet - 1;
+
+// The knob positions that show `name`: capitals, blank for what is not in kAlphabet, and only
+// the first kNameLetters characters.
+inline void lettersOf(std::string_view name, int (&letters)[kNameLetters])
+{
+    for (int i = 0; i < kNameLetters; ++i) {
+        char c = i < static_cast<int>(name.size()) ? name[i] : ' ';
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        const char *at = c ? strchr(kAlphabet, c) : nullptr;
+        letters[i] = at ? static_cast<int>(at - kAlphabet) : 0;
+    }
+}
+
+// The name that the knob positions spell, without leading and trailing blanks.
+inline std::string spellName(const int (&letters)[kNameLetters])
+{
+    std::string name;
+    for (int i : letters)
+        if (i > 0 || !name.empty()) name += kAlphabet[i];
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    return name;
+}
+
+// Writes the device names file. False if it could not all be written.
+inline bool writeDevices(FILE *f, const Device (&devices)[16])
+{
+    for (int i = 0; i < 16; ++i) {
+        const Device &d = devices[i];
+        if (!d.name.empty()) fprintf(f, "%d=%s\n", i + 1, d.name.c_str());
+        if (d.lsb == 0) fprintf(f, "%d.lsb=off\n", i + 1);
+        if (d.lsb > 0) fprintf(f, "%d.lsb=%d\n", i + 1, d.lsb - 1);
+        if (d.perBank >= 0) fprintf(f, "%d.perbank=%d\n", i + 1, d.perBank + 1);
+    }
+    return fflush(f) == 0 && !ferror(f);
 }
 
 // What a note sends, as far as the "same as last time" check goes.
