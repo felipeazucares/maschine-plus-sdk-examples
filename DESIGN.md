@@ -8,7 +8,7 @@ Pac-Midi turns each note Maschine+ sends into a Bank Select and Program Change m
 
 ## Parameters
 
-Nine parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no editor).
+Ten parameters (Pac-Midi has no editor), plus eight name knobs, on three pages: Channel, Bank, Bank LSB, Output, Min Gap, Change Only, Patches/Bank and Version on the first, Name 1–8 on the second, Last PC and Numbering on the third. Maschine+ leaves read-only parameters off its displays, so none is marked read-only.
 
 | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- |
@@ -16,11 +16,12 @@ Nine parameters, all shown on Maschine+’s knobs and displays (Pac-Midi has no 
 | Bank | Off, 1–128 | 1 | Bank Select MSB: sends CC#0 = value − 1; Off sends no Bank Select |
 | Bank LSB | Off, 0–127 | Off | Bank Select LSB: sends CC#32 = value − 1; Off sends none |
 | Output | DIN, USB | DIN | Which ALSA sequencer port the messages go to |
-| Last PC | 0–127, read-only | – | Last Program Change number sent; reported back to the host display |
+| Last PC | -, 0–16383 | – | The number of the last note sent, as Numbering says; turning the knob changes nothing |
 | Min Gap | Off, 10, 20, 50, 100, 200, 500, 1000 ms | 100 ms | Minimum spacing between program changes; a note that arrives sooner is held and replaces any note already held |
 | Change Only | Off, On | On | Suppresses a resend when output, channel, bank and program all match the last message sent |
-| Version | the build's version, or the same text plus " DBG", read-only | – | Which build is installed; shows " DBG" only in a `PACMIDI_DEBUG_LOG` build (#13) |
+| Version | the build's version, plus " DBG" in a `PACMIDI_DEBUG_LOG` build | – | Which build is installed; turning the knob changes nothing (#13) |
 | Patches/Bank | 1–128 | 128 | How many patches the synth has in a bank; below 128, the notes run on through the banks (#12) |
+| Numbering | Program, Global | Program | Whether Last PC shows the program sent or the patch counted through the banks (#11) |
 
 Channel sets which device and part hears the messages; Bank and Bank LSB set which bank a Program Change’s number is read within on that device.
 
@@ -43,11 +44,21 @@ Some devices hold fewer than 128 patches in a bank; the Zoom G11 holds 4. With *
 - Bank Select: CC#0 = (Bank − 1) + note ÷ N, rounded down
 - Program Change: the remainder of note ÷ N
 
-With N = 4 and Bank = 1, note 9 sends CC#0 = 2 and Program Change 1. Bank Off counts as Bank 1, so a Bank Select is always sent. A note that would need CC#0 above 127 sends nothing. Last PC shows the program sent, not the note. At N = 128 the mapping is the one above.
-
-Patches/Bank is the ninth parameter, so expect it on the second page of knobs (not yet checked on a device).
+With N = 4 and Bank = 1, note 9 sends CC#0 = 2 and Program Change 1. Bank Off counts as Bank 1, so a Bank Select is always sent. A note that would need CC#0 above 127 sends nothing. With Numbering at Program, Last PC shows the program sent, not the note. At N = 128 the mapping is the one above.
 
 On the G11 in BANK mode, Bank LSB must also be set to something other than Off.
+
+### Global numbering
+
+With **Numbering** set to Global, Last PC shows (CC#0) × Patches/Bank + program, counted from 0: with 128 per bank, the first patch of the second bank is 128. Bank Off counts as the first bank, and Bank LSB is not counted. The pads in Keyboard mode still show note numbers.
+
+## Device names
+
+Each channel can be named after the device on it (#1). Pick the channel on the first page, then spell the name on the second, one knob to a letter: blank (shown as `_`), A–Z, 0–9 and `-`, eight letters at most. The Channel knob then reads, for example, `1 G11`.
+
+Each channel also keeps its device’s **Bank LSB** and **Patches/Bank**. Turning either saves both for the selected channel, as does spelling its name. Choosing a channel turns them to what is saved for it, or to Off and 128 if nothing is. When a project is loaded, what is saved for its channel goes before what the project holds.
+
+Pac-Midi saves a name as it is spelled, to `pacmidi-devices.txt` at the top of the SD card, so the names and settings are the same in every project. The name knobs are not part of a project's state. The file can also be written by hand, with lines `channel=name`, `channel.lsb=off` (or 0–127) and `channel.perbank=1–128`, and names up to 16 characters; turning a name knob for such a channel cuts its name to what the knobs can show.
 
 ## Timing and repeat behavior
 
@@ -68,9 +79,11 @@ Ports are looked up by name, not client number (client numbers can change betwee
 
 ## State persistence
 
-Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. The nine parameter values are written in their table order (Last PC and Version are written too, but never restored on read — see Parameters); new parameters are meant to be added at the end of `PacMidiMap.h`’s parameter enum, so that a project saved by an older build still loads correctly in a newer one.
+Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. The ten parameter values are written in their table order (Last PC and Version are written too, but never restored on read — see Parameters); new parameters are meant to be added at the end of `PacMidiMap.h`’s parameter enum, so that a project saved by an older build still loads correctly in a newer one.
 
 ## Build, debug logging and test
+
+The version is 0.4.N, where N is in `plugins/pacmidi/BUILD_NUMBER` and goes up by one each time CMake configures, as every Docker build does. Commit the file with the change that was built.
 
 Builds the same way as Zacken and Spur: `cmake --preset maschine-plus && cmake --build --preset maschine-plus`, or the Docker flow (`docker build -t maschine-plus-sdk docker` then `docker run --rm -v "$PWD":/src maschine-plus-sdk`), producing `plugins/pacmidi/*.vst3` under `build/*/VST3/Release`.
 
@@ -94,5 +107,4 @@ From `PROGRESS.md`. Nothing is mid-flight — these are the items still open aft
 
 ## Feature requests
 
-- **Per-channel device names**: store a short label per MIDI channel (which device is plugged into it), and show that label when the Channel knob is turned, so the channel number isn't the only cue for which device it addresses.
 - **Pac-Man-themed UI**: a Lua Custom Resources splash screen and panel styled after Pac-Man, in place of (or alongside) the default parameter display.

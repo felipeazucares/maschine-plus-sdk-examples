@@ -59,6 +59,21 @@ All work now lives on `main`.
       set): 6 low findings, all applied (the double `targetFor()` call was kept on purpose).
       Docker build: validator 47/47, common_tests + pacmidi_tests pass. User reports it
       "works great" on hardware (2026-12-19).
+- [x] Version knob fixed (#13), 2026-12-19: Maschine+ leaves read-only parameters off its
+      displays (so Last PC had never appeared either). Version is now an ordinary knob whose two
+      choices read the same; confirmed working on the device by the user.
+- [x] Numbering (#11, Last PC only) and device names (#1), 2026-12-19, on branch
+      `names-and-numbering`. Last PC is now on knob page 2 with Numbering
+      (Program/Global); channel names come from `pacmidi-devices.txt` on the SD card.
+      Test-first. Critic: Opus (stronger than the Sonnet worker, below the Fable tier; no override
+      set): 10 findings (3 medium, 7 low), applied except two: Last PC keeps kCanAutomate (it
+      might be hidden again without it), and the name width is only documented. Docker build:
+      validator 47/47, common_tests + pacmidi_tests pass. Not yet checked on the device.
+- [x] Name knobs and per-channel settings (#1), 2026-12-19, on top of PR #15: page 2 spells the
+      selected channel's name (8 letters); its name, Bank LSB and Patches/Bank are saved by the
+      plug-in to `pacmidi-devices.txt`. Last PC and Numbering moved to page 3. The version is now
+      0.4.N, counting up each configure (0.4.2). Docker build: validator 47/47, both test
+      programs pass. User reports "all good" on the device. Not run through the critic.
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
@@ -69,18 +84,14 @@ All work now lives on `main`.
       release) was not confirmed before the reboot. (#3)
 - [ ] Reading patch names from the MiniFreak, VE-500, G11 (proprietary USB protocols). (#8)
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
-- [ ] Show which device a channel addresses (#1): not started.
 - [ ] Pac-Man-themed splash screen and panel via Lua (#2): not started; see the #7 note above for
       the panel mechanism it would use.
-- [ ] Option to display patch numbers as a bank-inclusive global number, not just raw 0-127
-      (#11); a follow-up suggests exposing this as a panel preset picker (#2) rather than manual
-      entry.
+- [ ] #11: the Keyboard-mode pads still show note numbers, not global numbers: the overlay's Lua
+      has no known way to read the plug-in's parameters.
+- [ ] Not separately confirmed on the device: whether Last PC gets recorded as automation, and
+      whether a reloaded project's old knob values can overwrite a newer saved name or setting.
 
 ## Not done / indeterminate
-- #13's Version parameter is implemented and build-verified, but not yet installed or checked
-  on the real Maschine+. An install (tar build/docker/VST3/Release/PacMidi.vst3 over ssh, then
-  Custom VSTs RESCAN on the device) was handed to the user to run this session; not confirmed
-  complete before the session ended.
 - #3: cause still not confirmed, and may have recurred this session (above) -- next time it
   happens, check the installed build before power-cycling (`strings .../PacMidi.so | grep
   pacmidi.log`; a hit means debug).
