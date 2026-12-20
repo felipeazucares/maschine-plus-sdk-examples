@@ -1,0 +1,11 @@
+
+// Pac-Midi splash (added by patch-splash.sh)
+Bar#PacMidiSplashPageScreenLeft Bar#StudioDisplayBar
+{
+    image: url("Maschine/HW/MH1071/Splash/Left.png");
+}
+
+Bar#PacMidiSplashPageScreenRight Bar#StudioDisplayBar
+{
+    image: url("Maschine/HW/MH1071/Splash/Right.png");
+}
