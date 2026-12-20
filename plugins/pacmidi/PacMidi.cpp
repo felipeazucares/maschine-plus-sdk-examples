@@ -7,6 +7,9 @@
 // given a device name, spelled on the second page of knobs, which is saved with that channel's Bank
 // LSB and Patches/Bank.
 #include "PacMidiMap.h"
+#ifdef PACMIDI_DEBUG_LOG
+#include "DebugLog.h"
+#endif
 
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"  // must come first
 #include "vst/State.h"
@@ -100,6 +103,9 @@ public:
         addAudioOutput(STR16("Out"), SpeakerArr::kStereo);
         addEventInput(STR16("Notes"), 16);
         loadDevices();
+#ifdef PACMIDI_DEBUG_LOG
+        debugLog.start();
+#endif
         parameters.addParameter(new ChannelParameter(devices));
         addParameter(numbers(STR16("Bank"), kBank, "Off", 1, 128));
         addParameter(numbers(STR16("Bank LSB"), kBankLsb, "Off", 0, 127));
@@ -201,6 +207,9 @@ public:
         port = -1;
         queue = -1;
         for (bool &ok : destOk) ok = false;
+#ifdef PACMIDI_DEBUG_LOG
+        debugLog.stop();
+#endif
         return SingleComponentEffect::terminate();
     }
 
@@ -588,37 +597,35 @@ private:
 #ifdef PACMIDI_DEBUG_LOG
     // Debug builds only (-DPACMIDI_DEBUG_LOG): lists every ALSA client and port to the SD card
     // whenever the outputs are looked up, to confirm the DIN and USB port names on the device.
+    // Both of these may run on the audio thread, so they only queue lines (see DebugLog).
     void dumpClient(snd_seq_client_info_t *client, int id) {
-        FILE *f = fopen("/run/media/mmcblk0p1/pacmidi.log", "a");
-        if (!f) return;
         snd_seq_port_info_t *info;
         snd_seq_port_info_alloca(&info);
-        fprintf(f, "client %d \"%s\" type %d\n", id, snd_seq_client_info_get_name(client),
-                snd_seq_client_info_get_type(client));
+        debugLog.line("client %d \"%s\" type %d", id, snd_seq_client_info_get_name(client),
+                 snd_seq_client_info_get_type(client));
         snd_seq_port_info_set_client(info, id);
         snd_seq_port_info_set_port(info, -1);
         while (snd_seq_query_next_port(seq, info) >= 0)
-            fprintf(f, "  port %d \"%s\" cap 0x%x\n", snd_seq_port_info_get_port(info),
-                    snd_seq_port_info_get_name(info), snd_seq_port_info_get_capability(info));
-        fclose(f);
+            debugLog.line("  port %d \"%s\" cap 0x%x", snd_seq_port_info_get_port(info),
+                     snd_seq_port_info_get_name(info), snd_seq_port_info_get_capability(info));
     }
 
     void logSend(const Message &m, const snd_seq_addr_t &to, int result) {
-        FILE *f = fopen("/run/media/mmcblk0p1/pacmidi.log", "a");
-        if (!f) return;
         if (m.kind == Message::Controller)
-            fprintf(f, "send CC#%d = %d ch %d to %d:%d -> %d\n", m.number, m.value, m.channel + 1,
-                    to.client, to.port, result);
+            debugLog.line("send CC#%d = %d ch %d to %d:%d -> %d", m.number, m.value, m.channel + 1,
+                     to.client, to.port, result);
         else
-            fprintf(f, "send PC %d ch %d to %d:%d -> %d\n", m.value, m.channel + 1, to.client,
-                    to.port, result);
-        fclose(f);
+            debugLog.line("send PC %d ch %d to %d:%d -> %d", m.value, m.channel + 1, to.client,
+                     to.port, result);
     }
 #else
     void dumpClient(snd_seq_client_info_t *, int) {}
     void logSend(const Message &, const snd_seq_addr_t &, int) {}
 #endif
 
+#ifdef PACMIDI_DEBUG_LOG
+    DebugLog<512> debugLog {"/run/media/mmcblk0p1/pacmidi.log"};
+#endif
     snd_seq_t *seq = nullptr;
     int port = -1;
     int queue = -1;
