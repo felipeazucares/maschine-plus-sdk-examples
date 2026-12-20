@@ -18,17 +18,19 @@ namespace pacmidi {
 // The IDs are saved in projects: new parameters go at the end. kLast is output only, and
 // kVersion only shows the build.
 enum : unsigned { kChannel = 0, kBank, kBankLsb, kOutput, kLast, kMinGap, kChangeOnly, kVersion,
-                  kPerBank, kNumbering, kParamCount };
+                  kPerBank, kNumbering, kNaming, kFirstPatch, kParamCount };
 
 // Number of choices per parameter. Bank and Bank LSB start with "Off". Version has two choices
 // that read the same, the build's version (#13). Patches per bank is 1..128: the choice index
-// plus 1. Last PC is "-" and then 0..16383 (see patchNumber()). Numbering is Program or Global.
-constexpr int kChoices[kParamCount] = {16, 129, 129, 2, 16385, 8, 2, 2, 128, 2};
+// plus 1. Last PC is "-" and then 0..16384 (see lastShown()). Numbering is Program or Global.
+// Name Edit (kNaming) is Off or On. First Patch is 0 or 1: the number of the synth's first patch.
+constexpr int kChoices[kParamCount] = {16, 129, 129, 2, 16386, 8, 2, 2, 128, 2, 2, 2};
 
 // The choice index of each parameter after a reset: channel 1, bank 1, LSB off, DIN, 100 ms
 // between program changes, repeats of the same program not sent, the first Version choice,
-// 128 patches per bank, Program numbering.
-constexpr int kDefaults[kParamCount] = {0, 1, 0, 0, 0, 4, 1, 0, 127, 0};
+// 128 patches per bank, Program numbering, the name knobs off,
+// patches counted from 0.
+constexpr int kDefaults[kParamCount] = {0, 1, 0, 0, 0, 4, 1, 0, 127, 0, 0, 0};
 
 // Min Gap choices in milliseconds. The first one is Off.
 constexpr int kMinGapMs[8] = {0, 10, 20, 50, 100, 200, 500, 1000};
@@ -95,10 +97,29 @@ inline int patchNumber(const Target &t, int perBank, bool global)
     return (t.bank > 0 ? t.bank - 1 : 0) * perBank + t.program;
 }
 
-// Last PC's choice index: 0 ("-") while `perBank` is 0, before any note has been sent.
-inline int lastShown(const Target &t, int perBank, bool global)
+// Last PC's choice index: 0 ("-") while `perBank` is 0, before any note has been sent. The number
+// after that is patchNumber() counted from `first`, 0 or 1.
+inline int lastShown(const Target &t, int perBank, bool global, int first)
 {
-    return perBank ? patchNumber(t, perBank, global) + 1 : 0;
+    return perBank ? patchNumber(t, perBank, global) + first + 1 : 0;
+}
+
+// The number of the patch that a note selects, as the synth shows it, for the pad in Keyboard
+// mode. Empty if the note sends nothing (see targetFor()).
+inline std::string padLabel(int note, int bank, int perBank, bool global, int first)
+{
+    Target t;
+    if (!targetFor(note, bank, perBank, t)) return "";
+    return std::to_string(patchNumber(t, perBank, global) + first);
+}
+
+// The file that the Keyboard-mode overlay reads: a line for each note, 0..127, with its label.
+// False if it could not all be written.
+inline bool writePadLabels(FILE *f, int bank, int perBank, bool global, int first)
+{
+    for (int note = 0; note < 128; ++note)
+        fprintf(f, "%s\n", padLabel(note, bank, perBank, global, first).c_str());
+    return fflush(f) == 0 && !ferror(f);
 }
 
 // The longest device name that is kept. Not yet checked against the width of the display.
@@ -139,17 +160,26 @@ inline bool parseDeviceLine(std::string_view line, int &channel, std::string &na
     return true;
 }
 
-// What is saved for a channel's device. lsb and perBank are the knobs' choice indices, or -1
+// What is saved for a channel's device. All but the name are the knobs' choice indices, or -1
 // if not saved.
 struct Device
 {
     std::string name;
     int lsb = -1;
     int perBank = -1;
+    int numbering = -1;
+    int firstPatch = -1;
 };
 
-// A setting line of the file, "channel.lsb=off|0..127" or "channel.perbank=1..128". False for
-// any other line, and then `devices` is not changed.
+// The knobs that are saved with a channel's device, and where in Device each one goes.
+constexpr int kDeviceSettings = 4;
+constexpr unsigned kDeviceParams[kDeviceSettings] = {kBankLsb, kPerBank, kNumbering, kFirstPatch};
+constexpr int Device::*kDeviceFields[kDeviceSettings] = {&Device::lsb, &Device::perBank,
+                                                         &Device::numbering, &Device::firstPatch};
+
+// A setting line of the file: "channel.lsb=off|0..127", "channel.perbank=1..128",
+// "channel.numbering=program|global" or "channel.first=0|1". False for any other line, and then
+// `devices` is not changed.
 inline bool parseSettingLine(std::string_view line, Device (&devices)[16])
 {
     while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' '))
@@ -174,6 +204,10 @@ inline bool parseSettingLine(std::string_view line, Device (&devices)[16])
         devices[channel - 1].lsb = text == "off" ? 0 : v + 1;
     } else if (key == "perbank" && v >= 1 && v <= 128) {
         devices[channel - 1].perBank = v - 1;
+    } else if (key == "numbering" && (text == "program" || text == "global")) {
+        devices[channel - 1].numbering = text == "global";
+    } else if (key == "first" && (v == 0 || v == 1)) {
+        devices[channel - 1].firstPatch = v;
     } else {
         return false;
     }
@@ -199,6 +233,12 @@ inline void readDevices(FILE *f, Device (&devices)[16])
 // (the names have their own file), so their IDs stay clear of the ones above.
 constexpr unsigned kLetterFirst = 100;
 constexpr int kNameLetters = 8;
+// Blank knobs after the second page's Last PC, Numbering, First Patch and Name Edit, so that the
+// letters start a page. They are
+// not saved, and their IDs are apart from the others.
+constexpr int kSecondPageKnobs = 4;
+constexpr int kNameSpacers = 8 - kSecondPageKnobs;
+constexpr unsigned kSpacerFirst = 200;
 constexpr char kAlphabet[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
 constexpr int kAlphabetSize = sizeof kAlphabet - 1;
 
@@ -233,6 +273,8 @@ inline bool writeDevices(FILE *f, const Device (&devices)[16])
         if (d.lsb == 0) fprintf(f, "%d.lsb=off\n", i + 1);
         if (d.lsb > 0) fprintf(f, "%d.lsb=%d\n", i + 1, d.lsb - 1);
         if (d.perBank >= 0) fprintf(f, "%d.perbank=%d\n", i + 1, d.perBank + 1);
+        if (d.numbering >= 0) fprintf(f, "%d.numbering=%s\n", i + 1, d.numbering ? "global" : "program");
+        if (d.firstPatch >= 0) fprintf(f, "%d.first=%d\n", i + 1, d.firstPatch);
     }
     return fflush(f) == 0 && !ferror(f);
 }

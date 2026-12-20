@@ -1,10 +1,11 @@
 # Pac-Midi Custom Resources overlay
 
-Shows the Program Change number on each pad in Keyboard mode when Pac-Midi is the focused
-plug-in, instead of the note name. Pac-Midi sends a note's Program Change as the note's own
-pitch, unchanged (see [../../../DESIGN.md](../../../DESIGN.md)), so the pad already carries the
-number it will send — this just prints it. With **Patches/Bank** below 128, the pad still shows
-the note number, which is then not the Program Change sent (see DESIGN.md).
+Shows on each pad in Keyboard mode, when Pac-Midi is the focused plug-in, the number of the patch
+that the pad selects, as the synth shows it, instead of the note name. Pac-Midi works the numbers out
+from its Bank, Patches/Bank, Numbering and First Patch knobs and writes them to
+`pacmidi-pads.txt` at the top of the SD card, one line for each note; the overlay reads that file.
+There is one file for all instances: with more than one Pac-Midi, the pads show the one that was
+last changed or was switched on. If the file cannot be read, the pads show note numbers.
 
 Built for Maschine+ OS **3.7.3**. It's a Custom Resources overlay: Lua on the SD card that
 Maschine loads instead of its own built-in file, the same mechanism the SDK's own
@@ -27,8 +28,8 @@ built-in file, both guarded by a check for Pac-Midi being the focused plug-in:
    instead of breaking Keyboard mode for every plug-in.
 2. In `getScreenPadButtonStateKeyboardMode()`'s plain note-name branch (not the chord-set or
    user-chord branches, which are untouched, nor while chord-edit is on), swaps the pad's label
-   to `tostring(Key)` — the pad's raw MIDI note number, which is exactly the Program Change
-   Pac-Midi will send for it — when Pac-Midi is focused; otherwise it falls back to the original
+   to `PadModeHelper.pacMidiLabel(Key)`, the pad's line of `pacmidi-pads.txt` (or its note
+   number without the file) — when Pac-Midi is focused; otherwise it falls back to the original
    note-name text unchanged.
 
 Every other plug-in's Keyboard mode is unaffected.
@@ -50,7 +51,7 @@ Every other plug-in's Keyboard mode is unaffected.
    Maschine (same caution as the SDK's own examples).
 
 Verified working on a real Maschine+ (2026-12-19): pads show the PC number, not the note name,
-when Pac-Midi is focused.
+when Pac-Midi is focused; the patch numbers file also works on the device (2026-12-20).
 
 ## Updating for a different Maschine+ OS version
 
