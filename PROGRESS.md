@@ -101,21 +101,17 @@ Later work goes through a branch and a PR into `main`.
       lines to copies of the device's own controller script and stylesheet. User reports it "works
       brilliantly" on the Maschine+. Checked against stand-ins under Lua 5.1 and busybox. Not run
       through a critic.
+- [x] Name Edit knob removed, 2026-12-20, branch `remove-name-edit`, build 0.4.7: Maschine+ did
+      not show or hide knobs when it was turned, nor after reloading the project (user report), so
+      the name knobs are now always on page 3. Its saved-state slot is kept (`kUnused`). Docker
+      build: validator 47/47, tests pass. Not yet reported as checked on the device.
+- [x] Closed at the user's request, 2026-12-20: #2 (splash done, Pac-Man panel not to be built),
+      #3 (fix merged, debug build never tried on the device) and #5 (MiniFreak bank 4; no test
+      result was reported).
 
 ## Open
-- [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
 - [ ] USB to a MiniFreak on the M+ USB host port: not tested (no host-port device seen yet). (#6)
-- [ ] Earlier Maschine hang during fast live play with the DEBUG build: its likely cause (file
-      writes in process()) is fixed above; needs fast live play with the new debug build on the
-      device. A hang was also seen while testing the G11 (#12), with the installed build (debug
-      or release) not confirmed. (#3)
 - [ ] Reading patch names from the MiniFreak, VE-500, G11 (proprietary USB protocols). (#8)
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
-- [ ] #2: the splash works on the device (above). The Pac-Man panel part is not started.
 - [ ] Not separately confirmed on the device: whether Last PC gets recorded as automation, and
       whether a reloaded project's old knob values can overwrite a newer saved name or setting.
-
-## Not done / indeterminate
-- #3: cause still not confirmed, and may have recurred this session (above) -- next time it
-  happens, check the installed build before power-cycling (`strings .../PacMidi.so | grep
-  pacmidi.log`; a hit means debug).

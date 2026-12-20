@@ -18,17 +18,17 @@ namespace pacmidi {
 // The IDs are saved in projects: new parameters go at the end. kLast is output only, and
 // kVersion only shows the build.
 enum : unsigned { kChannel = 0, kBank, kBankLsb, kOutput, kLast, kMinGap, kChangeOnly, kVersion,
-                  kPerBank, kNumbering, kNaming, kFirstPatch, kParamCount };
+                  kPerBank, kNumbering, kUnused, kFirstPatch, kParamCount };
 
 // Number of choices per parameter. Bank and Bank LSB start with "Off". Version has two choices
 // that read the same, the build's version (#13). Patches per bank is 1..128: the choice index
 // plus 1. Last PC is "-" and then 0..16384 (see lastShown()). Numbering is Program or Global.
-// Name Edit (kNaming) is Off or On. First Patch is 0 or 1: the number of the synth's first patch.
+// kUnused was Name Edit: no knob now, but its place in saved state stays. First Patch is 0 or 1: the number of the synth's first patch.
 constexpr int kChoices[kParamCount] = {16, 129, 129, 2, 16386, 8, 2, 2, 128, 2, 2, 2};
 
 // The choice index of each parameter after a reset: channel 1, bank 1, LSB off, DIN, 100 ms
 // between program changes, repeats of the same program not sent, the first Version choice,
-// 128 patches per bank, Program numbering, the name knobs off,
+// 128 patches per bank, Program numbering, the unused choice 0,
 // patches counted from 0.
 constexpr int kDefaults[kParamCount] = {0, 1, 0, 0, 0, 4, 1, 0, 127, 0, 0, 0};
 
@@ -233,10 +233,10 @@ inline void readDevices(FILE *f, Device (&devices)[16])
 // (the names have their own file), so their IDs stay clear of the ones above.
 constexpr unsigned kLetterFirst = 100;
 constexpr int kNameLetters = 8;
-// Blank knobs after the second page's Last PC, Numbering, First Patch and Name Edit, so that the
+// Blank knobs after the second page's Last PC, Numbering and First Patch, so that the
 // letters start a page. They are
 // not saved, and their IDs are apart from the others.
-constexpr int kSecondPageKnobs = 4;
+constexpr int kSecondPageKnobs = 3;
 constexpr int kNameSpacers = 8 - kSecondPageKnobs;
 constexpr unsigned kSpacerFirst = 200;
 constexpr char kAlphabet[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";

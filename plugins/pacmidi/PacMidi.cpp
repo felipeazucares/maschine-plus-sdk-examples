@@ -4,7 +4,7 @@
 // Pac-Midi: each incoming note sends Bank Select + Program Change to external gear.
 // Note number = program. The Bank knob sets the bank; velocity is ignored. With Patches/Bank
 // below 128, the notes run on through the banks instead (see targetFor()). Each channel can be
-// given a device name, spelled on the third page of knobs (with Name Edit on), which is saved with that channel's Bank
+// given a device name, spelled on the third page of knobs which is saved with that channel's Bank
 // LSB, Patches/Bank, Numbering and First Patch. The patch number of every note is also written
 // to a file, for the Keyboard-mode overlay in custom-resources/ to show on the pads.
 #include "PacMidiMap.h"
@@ -153,11 +153,7 @@ public:
         appendText(first, "0");
         appendText(first, "1");
         addParameter(first);
-        auto *naming = new StringListParameter(STR16("Name Edit"), kNaming);
-        appendText(naming, "Off");
-        appendText(naming, "On");
-        addParameter(naming);
-        // With Name Edit on, the third page: the selected channel's name, a letter to a knob (#1).
+        // The third page: the selected channel's name, a letter to a knob (#1).
         for (int i = 0; i < kNameSpacers; ++i) {
             auto *spacer = new StringListParameter(STR16("-"), kSpacerFirst + i);
             appendText(spacer, " ");
@@ -181,7 +177,6 @@ public:
         // Now that the knobs exist: what is saved for the first channel.
         applyDevice(shownChannel(), false);
         showName();
-        showNameKnobs();
         // Nothing is written until something changes or the plug-in is switched on, so that a
         // host that only loads it to look leaves the file alone.
         padsWritten = padsNow();
@@ -218,8 +213,6 @@ public:
         } else if (id == kBankLsb || id == kPerBank || id == kNumbering || id == kFirstPatch ||
                    (id >= kLetterFirst && id < kLetterFirst + kNameLetters)) {
             saveDevice();
-        } else if (id == kNaming) {
-            showNameKnobs();
         }
         return r;
     }
@@ -268,7 +261,6 @@ public:
         loadDevices();
         applyDevice(shownChannel(), false);
         showName();
-        showNameKnobs();
         refreshLast.store(true, std::memory_order_release);  // the numbering may have changed
         return kResultOk;
     }
@@ -307,8 +299,6 @@ public:
                 if ((id == kLast || id == kNumbering || id == kFirstPatch) &&
                     step(v, kChoices[id]) != value[id].load(std::memory_order_relaxed))
                     refresh = true;
-                // Name Edit is only stored here, for getState(): the knobs it shows follow
-                // setParamNormalized().
                 if (id < kParamCount && id != kLast && id != kVersion)
                     value[id].store(step(v, kChoices[id]), std::memory_order_relaxed);
             }
@@ -499,24 +489,6 @@ private:
             if (Parameter *p = parameters.getParameter(kLetterFirst + i))
                 p->setNormalized(normal(letters[i], kAlphabetSize));
         if (componentHandler) componentHandler->restartComponent(kParamValuesChanged);
-    }
-
-    // Shows the letter knobs and their spacers if Name Edit is on. Maschine+ leaves read-only
-    // parameters off its displays, so that is how they are taken away.
-    void showNameKnobs() {
-        const bool on = step(getParamNormalized(kNaming), kChoices[kNaming]) == 1;
-        const int32 flags = on ? ParameterInfo::kCanAutomate | ParameterInfo::kIsList
-                               : ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden;
-        bool changed = false;
-        auto set = [&](ParamID id) {
-            Parameter *p = parameters.getParameter(id);
-            if (!p || p->getInfo().flags == flags) return;
-            p->getInfo().flags = flags;
-            changed = true;
-        };
-        for (int i = 0; i < kNameSpacers; ++i) set(kSpacerFirst + i);
-        for (int i = 0; i < kNameLetters; ++i) set(kLetterFirst + i);
-        if (changed && componentHandler) componentHandler->restartComponent(kParamTitlesChanged);
     }
 
     // A letter or one of the device's setting knobs was turned: saves all of them for the channel.
