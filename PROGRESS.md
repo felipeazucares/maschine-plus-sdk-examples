@@ -78,7 +78,7 @@ All work now lives on `main`.
       (note 11), with OCTAVE- greyed out. SEMITONE- down to C-2 reaches 0; a Maschine setting, not
       a Pac-Midi fault (advice given, result not reported).
 - [x] Debug build's file writes moved off the audio thread (#3), 2026-12-20, branch
-      `debug-log-thread`: `DebugLog.h` queues up to 512 lines without blocking
+      `debug-log-thread`, merged into `main` by PR #16 (9f34fc7): `DebugLog.h` queues up to 512 lines without blocking
       and a normal-priority thread writes them every 100 ms; the release build does not compile it.
       Test-first. Critic: Opus (stronger than the Sonnet worker, below the Fable tier; no override
       set): 7 low/medium findings, all applied, except the per-instance tag suggested in one (the
