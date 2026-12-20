@@ -1,0 +1,108 @@
+# Pac-Midi
+
+A Maschine+ plug-in that changes patches on external MIDI gear from the pads. Each note sends Bank
+Select and Program Change over DIN or USB, with the note number as the program. Velocity is ignored,
+and Pac-Midi makes no sound of its own.
+
+With the optional [overlay](custom-resources/README.md), the pads in Keyboard mode show the patch
+number that each one selects, and Pac-Midi shows a splash screen.
+
+## Quick start
+
+1. [Build and install](#build-and-install) the plug-in, then load **Pac-Midi** into a sound.
+2. Set **Channel** to the synth's MIDI channel and **Output** to DIN or USB.
+3. Set **Bank**, switch the pads to Keyboard mode and press one.
+
+The bottom note is program 0. If the pads will not go down that far, lower the group's root note to
+C-2 with SEMITONE−.
+
+## Knobs
+
+### Page 1
+
+| Knob | Values | Default | What it does |
+|---|---|---|---|
+| Channel | 1–16 | 1 | MIDI channel. Shows the device's name too, for example `1 G11` |
+| Bank | Off, 1–128 | 1 | Sends CC#0 = value − 1. Off sends none |
+| Bank LSB | Off, 0–127 | Off | Sends CC#32. Off sends none |
+| Output | DIN, USB | DIN | DIN, or the first USB MIDI device on the Maschine+. With none, USB goes to the connected computer |
+| Min Gap | Off, 10–1000 ms | 100 ms | Shortest time between patch changes. Of the notes that arrive sooner, the last one is sent |
+| Change Only | Off, On | On | Does not resend the patch that was sent last |
+| Patches/Bank | 1–128 | 128 | Patches in one of the synth's banks. Below 128, the notes run on into the next banks |
+| Version | | | The installed build. Turning it does nothing |
+
+### Page 2
+
+| Knob | Values | Default | What it does |
+|---|---|---|---|
+| Last PC | -, 0–16384 | - | Number of the patch last sent. Turning it does nothing |
+| Numbering | Program, Global | Program | **Global** uses the bank to work out the patch number |
+| First Patch | 0, 1 | 0 | The number the synth gives its first patch |
+
+The other knobs on this page are blank. They keep the name knobs together on page 3.
+
+### Page 3
+
+**Name 1–8** spell a name for the device on the selected channel, one letter to a knob: blank (shown
+as `_`), A–Z, 0–9 and `-`.
+
+## Setting up a device
+
+Each channel remembers its name, Bank LSB, Patches/Bank, Numbering and First Patch. Set them once;
+they come back whenever you select that channel, in every project. A channel with nothing saved
+gets the defaults.
+
+| Device | Settings |
+|---|---|
+| Arturia MiniFreak | Numbering **Global**, First Patch **1**. Bank 1 then starts at patch 1 and bank 2 at 129 |
+| Zoom G11 (BANK mode) | Patches/Bank **4**, Bank LSB anything but Off |
+
+## The SD card
+
+Pac-Midi keeps two files at the top of the card:
+
+- `pacmidi-devices.txt`: the settings of each channel. You can edit it by hand, with lines
+  `channel=name`, `channel.lsb=off` (or 0–127), `channel.perbank=1–128`,
+  `channel.numbering=program` (or `global`) and `channel.first=0` (or 1).
+- `pacmidi-pads.txt`: the pad numbers, which the overlay reads. Pac-Midi rewrites it.
+
+## Build and install
+
+In the repository's root folder, with Docker:
+
+```sh
+docker build -t maschine-plus-sdk docker          # once; see "Build in a container" in ../../README.md
+docker run --rm -v "$PWD":/src maschine-plus-sdk
+```
+
+This builds, runs the VST3 validator and runs the tests. Copy the plug-in to the Maschine+:
+
+```sh
+tar -C build/docker/VST3/Release -cf - PacMidi.vst3 |
+  ssh root@maschine-plus.local 'tar -o -C "/run/media/mmcblk0p1/Native Instruments/VST" -xf - && sync'
+```
+
+Then choose **RESCAN** under Custom VSTs. If Version still shows the old number, restart the
+Maschine+.
+
+### Pad numbers and splash screen (optional)
+
+Built and tried on Maschine+ OS 3.7.3.
+
+1. On the Maschine+, run **EXPORT** once under Settings → SYSTEM → ADVANCED, so that the built-in
+   scripts are on the SD card.
+2. Run `sh plugins/pacmidi/custom-resources/install.sh`.
+3. Under Settings → SYSTEM → ADVANCED → **Scripts**, switch scripts on and press **RELOAD**. Save
+   your project first.
+
+See [custom-resources/README.md](custom-resources/README.md) for what it changes and how to remove it.
+
+## Limits
+
+- All instances share one pad file: the pads show the one that last changed.
+- A MiniFreak on the Maschine+'s own USB host port has not been tested.
+- Patch names cannot be read from the synth.
+- A debug build (`-DPACMIDI_DEBUG_LOG=ON`) logs to `pacmidi.log` on the SD card. It has not been
+  tried on a device since its logging moved off the audio thread.
+
+[DESIGN.md](../../DESIGN.md) describes how it works.
