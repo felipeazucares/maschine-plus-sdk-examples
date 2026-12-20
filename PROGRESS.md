@@ -101,13 +101,15 @@ Later work goes through a branch and a PR into `main`.
       lines to copies of the device's own controller script and stylesheet. User reports it "works
       brilliantly" on the Maschine+. Checked against stand-ins under Lua 5.1 and busybox. Not run
       through a critic.
-- [x] Name Edit knob removed, 2026-12-20, branch `remove-name-edit`, build 0.4.7: Maschine+ did
+- [x] Name Edit knob removed, 2026-12-20, merged into `main` by PR #19 (b9cba66), build 0.4.7: Maschine+ did
       not show or hide knobs when it was turned, nor after reloading the project (user report), so
       the name knobs are now always on page 3. Its saved-state slot is kept (`kUnused`). Docker
       build: validator 47/47, tests pass. Not yet reported as checked on the device.
 - [x] Closed at the user's request, 2026-12-20: #2 (splash done, Pac-Man panel not to be built),
       #3 (fix merged, debug build never tried on the device) and #5 (MiniFreak bank 4; no test
       result was reported).
+- [x] Docs, 2026-12-20, branch `pacmidi-docs`: user guide added (`plugins/pacmidi/README.md`) and
+      `DESIGN.md` brought up to date. The README's install steps were not run from scratch.
 
 ## Open
 - [ ] USB to a MiniFreak on the M+ USB host port: not tested (no host-port device seen yet). (#6)

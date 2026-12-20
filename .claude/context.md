@@ -1,8 +1,8 @@
 # Session Context
 
 ## Current Work
-Pac-Midi (plugins/pacmidi). `remove-name-edit` (build 0.4.7) drops the Name Edit knob, with a PR
-to `main`; not yet reported as checked on the device.
+Pac-Midi (plugins/pacmidi). PR #19 merged (build 0.4.7). `pacmidi-docs`: user guide and
+DESIGN.md update, with a PR to `main`.
 
 ## Recent Changes
 Merged: #16 (debug log off the audio thread), #17 (First Patch, per-channel Numbering, pad
@@ -30,5 +30,5 @@ Overlay: sh plugins/pacmidi/custom-resources/install.sh, then Scripts RELOAD.
 PRs go to the fork felipeazucares/maschine-plus-sdk-examples, never NI's repo.
 
 ## Next Steps
-1. User checks 0.4.7 on the device; merge the PR when asked.
+1. Merge the docs PR when asked. 0.4.7 not yet reported as checked on the device.
 2. #6, #9; then #8.

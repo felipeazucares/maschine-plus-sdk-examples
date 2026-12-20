@@ -4,7 +4,7 @@ Dec 18, 2026 · @Phil
 
 ## Overview
 
-Pac-Midi turns each note Maschine+ sends into a Bank Select and Program Change message for external MIDI gear, over ALSA to DIN or USB. It lives in `plugins/pacmidi` of the maschine-plus-sdk-examples repo, built the same way as the Zacken and Spur examples (`lab_add_plugin()`, `ParamEffect`). Unlike Zacken (an instrument) and Spur (an effect), Pac-Midi outputs silence: it is a MIDI utility that drives an external synth’s bank and program changes from the notes it receives, with the note number treated as the program number and velocity ignored.
+Pac-Midi turns each note Maschine+ sends into a Bank Select and Program Change message for external MIDI gear, over ALSA to DIN or USB. It lives in `plugins/pacmidi` of the maschine-plus-sdk-examples repo, built with `lab_add_plugin()` like the Zacken and Spur examples, on the SDK’s `SingleComponentEffect`. Unlike Zacken (an instrument) and Spur (an effect), Pac-Midi outputs silence: it is a MIDI utility that drives an external synth’s bank and program changes from the notes it receives, with the note number treated as the program number and velocity ignored. An optional overlay (`custom-resources/`) shows patch numbers on the pads and a splash screen. [plugins/pacmidi/README.md](plugins/pacmidi/README.md) is the user guide.
 
 ## Parameters
 
@@ -36,7 +36,7 @@ Each note becomes up to three messages, always in this order:
 
 Example: a MiniFreak’s bank 4 is CC#0 = 3, so Bank knob = 4 sends CC#0 = 3; a note at pitch 127 then sends Program Change 127.
 
-Consecutive messages of one note are spaced by a fixed gap (coded as 2 ms, `kMessageGapNs`) so a synth does not drop a Program Change arriving in the same instant as its Bank Select — see Known limitations for the measured gap.
+Consecutive messages of one note are spaced by a fixed gap (coded as 2 ms, `kMessageGapNs`) so a synth does not drop a Program Change arriving in the same instant as its Bank Select . On the device it measured about 200 ms, which causes no trouble in use (#4).
 
 ### Banks smaller than 128
 
@@ -53,15 +53,20 @@ On the G11 in BANK mode, Bank LSB must also be set to something other than Off.
 
 With **Numbering** set to Global, Last PC and the pads show (CC#0) × Patches/Bank + program, counted from **First Patch**: with 128 per bank and First Patch 1, as on a MiniFreak, the first patch of the second bank is 129. Bank Off counts as the first bank, and Bank LSB is not counted. For the pads in Keyboard mode, Pac-Midi writes the label of each note to `pacmidi-pads.txt` at the top of the SD card when it is switched on and, from a thread of its own, whenever these knobs change (by hand or by automation), and the overlay in `custom-resources/` reads it (#11). There is one file for all instances.
 
-Bank LSB, Patches/Bank, Numbering and First Patch are saved for each channel with its name, and come back when the channel is selected. A channel with nothing saved gets the defaults, so choosing one sets Numbering back to Program and First Patch to 0.
-
 ## Device names
 
 Each channel can be named after the device on it (#1). Pick the channel on the first page, then spell the name on the third, one knob to a letter: blank (shown as `_`), A–Z, 0–9 and `-`, eight letters at most. The Channel knob then reads, for example, `1 G11`.
 
-Each channel also keeps its device’s **Bank LSB** and **Patches/Bank**. Turning either saves both for the selected channel, as does spelling its name. Choosing a channel turns them to what is saved for it, or to Off and 128 if nothing is. When a project is loaded, what is saved for its channel goes before what the project holds.
+Each channel also keeps its device’s **Bank LSB**, **Patches/Bank**, **Numbering** and **First Patch**. Turning any of them saves all four for the selected channel, as does spelling its name. Choosing a channel turns them to what is saved for it, or to their defaults if nothing is. When a project is loaded, what is saved for its channel goes before what the project holds.
 
 Pac-Midi saves a name as it is spelled, to `pacmidi-devices.txt` at the top of the SD card, so the names and settings are the same in every project. The name knobs are not part of a project's state. The file can also be written by hand, with lines `channel=name`, `channel.lsb=off` (or 0–127), `channel.perbank=1–128`, `channel.numbering=program` (or `global`) and `channel.first=0` (or 1), and names up to 16 characters; turning a name knob for such a channel cuts its name to what the knobs can show.
+
+## Pads and splash screen
+
+`custom-resources/` is a Custom Resources overlay for Maschine+ OS 3.7.3, installed with `install.sh`; its [README](plugins/pacmidi/custom-resources/README.md) has the detail.
+
+- **Pads:** a patch to `PadModeHelper.lua` labels each pad in Keyboard mode from `pacmidi-pads.txt`, when Pac-Midi is the focused plug-in.
+- **Splash:** a picture on each display the first time Pac-Midi is focused after the scripts load, closed by a pad, by another page or after 8 seconds. `patch-splash.sh` adds Pac-Midi’s lines, on the device, to copies of the built-in controller script and stylesheet. It borrows the page slot of the first-boot welcome tour.
 
 ## Timing and repeat behavior
 
@@ -82,7 +87,7 @@ Ports are looked up by name, not client number (client numbers can change betwee
 
 ## State persistence
 
-Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. The twelve parameter values are written in their table order (Last PC and Version are written too, but never restored on read — see Parameters); new parameters are meant to be added at the end of `PacMidiMap.h`’s parameter enum, so that a project saved by an older build still loads correctly in a newer one.
+Pac-Midi saves its state through `lab::vst::writeState`, the same format every plug-in in this repo uses (`common/vst/State.h`), with state magic `PMID` and format version 1. Twelve values are written, in the order of `PacMidiMap.h`’s parameter enum: the eleven parameters and an unused one (`kUnused`, once Name Edit). Last PC and Version are written too, but never restored on read; new parameters are added at the end of that enum, so that a project saved by an older build still loads correctly in a newer one.
 
 ## Build, debug logging and test
 
@@ -92,22 +97,20 @@ Builds the same way as Zacken and Spur: `cmake --preset maschine-plus && cmake -
 
 A CMake option, `PACMIDI_DEBUG_LOG` (off by default), compiles in logging of every ALSA client and port, and every message sent, to `/run/media/mmcblk0p1/pacmidi.log` on the device’s SD card — used to confirm DIN and USB port names on a real Maschine+. Enable it with `-DPACMIDI_DEBUG_LOG=ON`. The audio thread only queues the lines in memory (`DebugLog.h`, 512 lines); a separate thread writes them to the card every 100 ms, so a slow card cannot stall the audio (#3). With the queue full, lines are dropped and the log says how many.
 
-`tests/pacmidi_tests.cpp` tests `PacMidiMap.h`’s pure logic — parameter stepping and `messagesFor()` — with no ALSA or VST3 SDK dependency, run with `ctest --preset maschine-plus` alongside `common_tests`.
+`tests/pacmidi_tests.cpp` tests `PacMidiMap.h` (mapping, numbering, the device file, Min Gap) and `DebugLog.h`, with no ALSA or VST3 SDK dependency, run with `ctest --preset maschine-plus` alongside `common_tests`.
 
 ## Known limitations and open issues
 
-From `PROGRESS.md`. Nothing is mid-flight — these are the items still open after the verified work (Docker build, VST3 validator, `ctest`, on-device load, DIN and USB output confirmed on a real MiniFreak and Mac).
-
-| Issue | Status | Note |
+| Item | Status | Note |
 | --- | --- | --- |
-| MiniFreak bank 4 (CC#0 = 3) | Untested | Inferred from the mapping, not tested on hardware |
-| USB to a MiniFreak on the M+ USB host port | Untested | No host-port device seen yet |
-| Bank Select→PC gap measures \~200 ms | Open | Coded gap is 2 ms (`kMessageGapNs`); the mismatch is not understood |
-| Debug-build hang during fast live play | Open | `logSend()`/`dumpClient()` do blocking file I/O (`fopen`/`fprintf`/`fclose` to the SD card) from `process()`, the real-time audio callback — a likely cause, not yet fixed or confirmed |
-| Lua Custom Resources showing PC numbers instead of note names | Verified | `plugins/pacmidi/custom-resources/`: a Keyboard-mode patch to `PadModeHelper.lua`, confirmed on a real Maschine+ |
-| Reading patch names from the MiniFreak, VE-500, G11 | Open | Each needs its own proprietary USB protocol |
-| Copyright header says “inMusic NI GmbH” | Unconfirmed | Copied from the repo template; the actual owner is unconfirmed |
+| USB to a MiniFreak on the M+ USB host port (#6) | Untested | No host-port device seen yet |
+| Reading patch names from the MiniFreak, VE-500, G11 (#8) | Open | Each needs its own proprietary USB protocol |
+| Copyright header says “inMusic NI GmbH” (#9) | Unconfirmed | Copied from the repo template; the actual owner is unconfirmed |
+| Debug build since its log moved off the audio thread (#3) | Untested | Closed without a device test; the release build has not hung |
+| MiniFreak bank 4, CC#0 = 3 (#5) | No test recorded | Closed; inferred from the mapping |
+| One pad file for all instances | Limit | The pads show the instance that last changed |
+| Last PC as automation; old project values over newer saved settings | Not checked | Neither has been confirmed on the device |
 
 ## Feature requests
 
-- **Pac-Man-themed UI**: a Lua Custom Resources splash screen and panel styled after Pac-Man, in place of (or alongside) the default parameter display.
+None open. The Pac-Man-themed splash screen is built (above); the Pac-Man panel was dropped (#2).
