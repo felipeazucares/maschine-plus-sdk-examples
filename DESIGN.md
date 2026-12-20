@@ -8,7 +8,7 @@ Pac-Midi turns each note Maschine+ sends into a Bank Select and Program Change m
 
 ## Parameters
 
-Twelve parameters (Pac-Midi has no editor), plus eight name knobs: Channel, Bank, Bank LSB, Output, Min Gap, Change Only, Patches/Bank and Version on the first page; Last PC, Numbering, First Patch and Name Edit on the second; and, only while Name Edit is on, Name 1–8 on a third. Four blank knobs fill the second page then, so that the eight letters share a page. Maschine+ leaves read-only parameters off its displays, so no knob that should show is marked read-only.
+Eleven parameters (Pac-Midi has no editor), plus eight name knobs, on three pages: Channel, Bank, Bank LSB, Output, Min Gap, Change Only, Patches/Bank and Version on the first; Last PC, Numbering and First Patch on the second, followed by five blank knobs so that the eight letters share a page; Name 1–8 on the third. Maschine+ leaves read-only parameters off its displays, so none is marked read-only.
 
 | Parameter | Range | Default | What it does |
 | --- | --- | --- | --- |
@@ -23,7 +23,6 @@ Twelve parameters (Pac-Midi has no editor), plus eight name knobs: Channel, Bank
 | Patches/Bank | 1–128 | 128 | How many patches the synth has in a bank; below 128, the notes run on through the banks (#12) |
 | Numbering | Program, Global | Program | Whether Last PC shows the program sent or the patch counted through the banks (#11) |
 | First Patch | 0, 1 | 0 | The number of the synth's first patch, for Last PC and the pads |
-| Name Edit | Off, On | Off | Shows the name knobs. Off, they and the blank knobs are marked read-only and hidden, so Maschine+ leaves them off |
 
 Channel sets which device and part hears the messages; Bank and Bank LSB set which bank a Program Change’s number is read within on that device.
 
@@ -58,7 +57,7 @@ Bank LSB, Patches/Bank, Numbering and First Patch are saved for each channel wit
 
 ## Device names
 
-Each channel can be named after the device on it (#1). Pick the channel on the first page, turn Name Edit (second page) on, then spell the name on the third, one knob to a letter: blank (shown as `_`), A–Z, 0–9 and `-`, eight letters at most. The Channel knob then reads, for example, `1 G11`.
+Each channel can be named after the device on it (#1). Pick the channel on the first page, then spell the name on the third, one knob to a letter: blank (shown as `_`), A–Z, 0–9 and `-`, eight letters at most. The Channel knob then reads, for example, `1 G11`.
 
 Each channel also keeps its device’s **Bank LSB** and **Patches/Bank**. Turning either saves both for the selected channel, as does spelling its name. Choosing a channel turns them to what is saved for it, or to Off and 128 if nothing is. When a project is loaded, what is saved for its channel goes before what the project holds.
 

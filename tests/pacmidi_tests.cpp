@@ -84,9 +84,9 @@ void testDefaults()
     CHECK(kVersion == 7);
     CHECK(kChoices[kVersion] == 2);
     CHECK(kDefaults[kVersion] == 0);
-    // Name Edit was added at the end, and starts off.
-    CHECK(kNumbering == 9 && kNaming == 10);
-    CHECK(kChoices[kNaming] == 2 && kDefaults[kNaming] == 0);
+    // The place that Name Edit took in saved state stays, so that First Patch does not move.
+    CHECK(kNumbering == 9 && kUnused == 10);
+    CHECK(kChoices[kUnused] == 2 && kDefaults[kUnused] == 0);
     // Its spacers fill the rest of its page, so that the eight letters share the next one.
     CHECK(kSecondPageKnobs + kNameSpacers == 8 && kNameLetters == 8);
     // Each saved knob goes to its own field.
