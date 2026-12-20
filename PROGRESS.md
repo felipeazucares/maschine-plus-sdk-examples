@@ -4,7 +4,7 @@ Pac-Midi (plugins/pacmidi): a Maschine+ VST3 plug-in that turns each note into B
 (CC#0, plus CC#32 from Bank LSB) and a Program Change, sent via ALSA to DIN or USB.
 Was on branch `pacmidi` (fork felipeazucares/maschine-plus-sdk-examples, never NI); PR #10
 merged into `main` (33ee08b, 2026-12-19) and the branch deleted, both locally and on the fork.
-All work now lives on `main`.
+Later work goes through a branch and a PR into `main`.
 
 ## Done and verified (2026-12-18)
 - [x] Docker build, VST3 validator (47/47) and ctest (common_tests, pacmidi_tests) pass.
@@ -95,6 +95,12 @@ All work now lives on `main`.
       back to Program is documented. Docker debug and release builds: validator 47/47, tests pass;
       unit tests pass under the thread sanitizer and the overlay under Lua 5.1 on the Mac side.
       User reports it "works brilliantly" on the Maschine+ (2026-12-20).
+- [x] PR #17 (patch numbers on the pads, Name Edit) merged into `main` (49d1edb), closing #11.
+- [x] Splash screen (#2), 2026-12-20, branch `splash-screen`: shown the first time Pac-Midi is
+      focused after the scripts load; installed with `custom-resources/install.sh`, which adds its
+      lines to copies of the device's own controller script and stylesheet. User reports it "works
+      brilliantly" on the Maschine+. Checked against stand-ins under Lua 5.1 and busybox. Not run
+      through a critic.
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
@@ -105,8 +111,7 @@ All work now lives on `main`.
       or release) not confirmed. (#3)
 - [ ] Reading patch names from the MiniFreak, VE-500, G11 (proprietary USB protocols). (#8)
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
-- [ ] Pac-Man-themed splash screen and panel via Lua (#2): not started; see the #7 note above for
-      the panel mechanism it would use.
+- [ ] #2: the splash works on the device (above). The Pac-Man panel part is not started.
 - [ ] Not separately confirmed on the device: whether Last PC gets recorded as automation, and
       whether a reloaded project's old knob values can overwrite a newer saved name or setting.
 

@@ -53,6 +53,21 @@ Every other plug-in's Keyboard mode is unaffected.
 Verified working on a real Maschine+ (2026-12-19): pads show the PC number, not the note name,
 when Pac-Midi is focused; the patch numbers file also works on the device (2026-12-20).
 
+## Splash screen
+
+The first time Pac-Midi is the focused plug-in after the scripts load, the overlay shows its splash
+(#2): a 480×272 picture on each display, closed by any pad, by another page opening, or after 8
+seconds. It needs the pad overlay above, which knows when Pac-Midi is focused.
+
+Install it, with the rest of the overlay, by running `sh install.sh` in this folder, then **RELOAD**.
+The splash cannot be copied on by hand, because two of its files are made on the device:
+`patch-splash.sh` takes the built-in `MaschineControllerMH1071.lua` and `WelcomeSplashPage.txt`
+(from **EXPORT**) and adds Pac-Midi's lines to copies in `Custom/`, so no more of NI's files are
+kept here. It borrows the page slot of the first-boot welcome tour.
+
+To remove it, delete those two files from `Custom/3.7.3/` on the SD card. Verified on a Maschine+
+(2026-12-20).
+
 ## Updating for a different Maschine+ OS version
 
 This overlay replaces the whole built-in file, so it only loads for the OS version it's named
