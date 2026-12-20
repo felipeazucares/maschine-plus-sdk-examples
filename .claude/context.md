@@ -1,34 +1,37 @@
 # Session Context
 
 ## Current Work
-Pac-Midi (plugins/pacmidi). PR #19 merged (build 0.4.7). PR #20 (user guide, DESIGN.md) merged.
-Nothing in flight.
+Pac-Midi (plugins/pacmidi), build 0.4.7. PRs #16-#20 merged into `main`. Nothing in flight.
+Not yet reported: whether 0.4.7 (no Name Edit knob) works on the device.
 
 ## Recent Changes
-Merged: #16 (debug log off the audio thread), #17 (First Patch, per-channel Numbering, pad
-labels), #18 (splash, custom-resources/install.sh).
-plugins/pacmidi/splash/ (the user's original) and .DS_Store files: untracked, do not commit.
+Debug log off the audio thread; First Patch and per-channel Numbering; patch numbers on the
+pads; splash screen; Name Edit added then removed; user guide (plugins/pacmidi/README.md);
+DESIGN.md brought up to date.
 
 ## Stable Features
 Bank Select + PC over DIN/USB, Min Gap, Change Only, Patches/Bank, device names, per-channel
-settings, Keyboard-mode patch numbers.
+settings, pad patch numbers and splash (both reported working on the device).
 
 ## Open Issues
-#6 USB host port - #8 patch names - #9 copyright owner. No priority labels.
+#6 Verify USB output on the M+ USB host port (question)
+#8 Read patch names from the MiniFreak, VE-500, G11 (enhancement)
+#9 Confirm the copyright header's owner (question). No priority labels.
 
 ## Build
 docker run --rm -v "$PWD":/src maschine-plus-sdk   (each configure bumps BUILD_NUMBER)
 Unit test: c++ -std=c++20 -Iplugins/pacmidi tests/pacmidi_tests.cpp -o <scratch>/t
 Debug variant: cmake ... -B build/docker-dbg -DPACMIDI_DEBUG_LOG=ON inside the container.
-Install: tar -C build/docker/VST3/Release -cf - PacMidi.vst3 | ssh root@maschine-plus.local
-  'tar -o -C "/run/media/mmcblk0p1/Native Instruments/VST" -xf - && sync', then RESCAN.
+Plug-in install: see plugins/pacmidi/README.md, then Custom VSTs -> RESCAN.
+Overlay and splash: sh plugins/pacmidi/custom-resources/install.sh, then Scripts RELOAD.
 
 ## Key Patterns
-SSH needs the user's password: hand them the commands. Parameter IDs: append only.
-Maschine hides read-only parameters (decided at plug-in load, not live); pages are 8 knobs in registration order.
-Overlay: sh plugins/pacmidi/custom-resources/install.sh, then Scripts RELOAD.
+SSH needs the user's password: copy the command to their clipboard (pbcopy); they paste it,
+then paste the password. Parameter IDs: append only. Maschine decides which read-only
+knobs are hidden at plug-in load, not live; pages are 8 knobs in registration order.
 PRs go to the fork felipeazucares/maschine-plus-sdk-examples, never NI's repo.
+plugins/pacmidi/splash/ (user's originals) and .DS_Store: untracked, do not commit.
 
 ## Next Steps
-1. 0.4.7 not yet reported as checked on the device.
-2. #6, #9; then #8.
+1. User checks 0.4.7 on the device.
+2. #9 (owner decision), #6 (hardware test), then #8.

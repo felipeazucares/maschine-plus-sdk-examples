@@ -117,3 +117,4 @@ Later work goes through a branch and a PR into `main`.
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
 - [ ] Not separately confirmed on the device: whether Last PC gets recorded as automation, and
       whether a reloaded project's old knob values can overwrite a newer saved name or setting.
+- [ ] Build 0.4.7 (Name Edit knob removed, merged): not yet reported as checked on the device.
