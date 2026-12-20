@@ -1,13 +1,12 @@
 # Session Context
 
 ## Current Work
-Pac-Midi (plugins/pacmidi), build 0.4.7. PRs #16-#20 merged into `main`. Nothing in flight.
-Not yet reported: whether 0.4.7 (no Name Edit knob) works on the device.
+Pac-Midi (plugins/pacmidi), build 0.4.7, seen running on the device. PRs #16-#20 merged into
+`main`. Nothing in flight.
 
 ## Recent Changes
-Debug log off the audio thread; First Patch and per-channel Numbering; patch numbers on the
-pads; splash screen; Name Edit added then removed; user guide (plugins/pacmidi/README.md);
-DESIGN.md brought up to date.
+None to code. A custom plug-in thumbnail was tried and dropped at the user's request: Maschine+
+ignored NI Resources artwork and a VST3 bundle snapshot for Pac-Midi.
 
 ## Stable Features
 Bank Select + PC over DIN/USB, Min Gap, Change Only, Patches/Bank, device names, per-channel
@@ -33,5 +32,5 @@ PRs go to the fork felipeazucares/maschine-plus-sdk-examples, never NI's repo.
 plugins/pacmidi/splash/ (user's originals) and .DS_Store: untracked, do not commit.
 
 ## Next Steps
-1. User checks 0.4.7 on the device.
+1. Confirm the user ran the artwork removal command, and that the name knobs work on page 3.
 2. #9 (owner decision), #6 (hardware test), then #8.

@@ -110,6 +110,9 @@ Later work goes through a branch and a PR into `main`.
       result was reported).
 - [x] Docs, 2026-12-20, merged into `main` by PR #20 (6df972a): user guide added (`plugins/pacmidi/README.md`) and
       `DESIGN.md` brought up to date. The README's install steps were not run from scratch.
+- [x] Plug-in thumbnail tried and dropped, 2026-12-20: Maschine+ showed neither a
+      `NI Resources/image/pac-midi/` picture set nor a VST3 snapshot in the bundle for Pac-Midi's
+      module-view thumbnail. An overlay patch was not investigated. No repo changes kept.
 
 ## Open
 - [ ] USB to a MiniFreak on the M+ USB host port: not tested (no host-port device seen yet). (#6)
@@ -117,4 +120,7 @@ Later work goes through a branch and a PR into `main`.
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
 - [ ] Not separately confirmed on the device: whether Last PC gets recorded as automation, and
       whether a reloaded project's old knob values can overwrite a newer saved name or setting.
-- [ ] Build 0.4.7 (Name Edit knob removed, merged): not yet reported as checked on the device.
+- [ ] Build 0.4.7: seen running on the device (photo, 2026-12-20: Version 0.4.7, three knob pages);
+      the name knobs on page 3 have not been reported as checked.
+- [ ] Artwork test files on the device (`NI Resources/image/pac-midi/`, and `Contents/Resources/
+      Snapshots/` in the installed PacMidi.vst3): removal command given, not confirmed run.
