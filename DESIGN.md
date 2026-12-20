@@ -87,7 +87,7 @@ The version is 0.4.N, where N is in `plugins/pacmidi/BUILD_NUMBER` and goes up b
 
 Builds the same way as Zacken and Spur: `cmake --preset maschine-plus && cmake --build --preset maschine-plus`, or the Docker flow (`docker build -t maschine-plus-sdk docker` then `docker run --rm -v "$PWD":/src maschine-plus-sdk`), producing `plugins/pacmidi/*.vst3` under `build/*/VST3/Release`.
 
-A CMake option, `PACMIDI_DEBUG_LOG` (off by default), compiles in logging of every ALSA client and port, and every message sent, to `/run/media/mmcblk0p1/pacmidi.log` on the device’s SD card — used to confirm DIN and USB port names on a real Maschine+. Enable it with `-DPACMIDI_DEBUG_LOG=ON`.
+A CMake option, `PACMIDI_DEBUG_LOG` (off by default), compiles in logging of every ALSA client and port, and every message sent, to `/run/media/mmcblk0p1/pacmidi.log` on the device’s SD card — used to confirm DIN and USB port names on a real Maschine+. Enable it with `-DPACMIDI_DEBUG_LOG=ON`. The audio thread only queues the lines in memory (`DebugLog.h`, 512 lines); a separate thread writes them to the card every 100 ms, so a slow card cannot stall the audio (#3). With the queue full, lines are dropped and the log says how many.
 
 `tests/pacmidi_tests.cpp` tests `PacMidiMap.h`’s pure logic — parameter stepping and `messagesFor()` — with no ALSA or VST3 SDK dependency, run with `ctest --preset maschine-plus` alongside `common_tests`.
 

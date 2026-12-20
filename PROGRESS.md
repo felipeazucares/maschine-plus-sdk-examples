@@ -77,14 +77,22 @@ All work now lives on `main`.
 - [x] Keyboard mode on 0.4.2: the pads would not go below 11 because the group's root note was B-2
       (note 11), with OCTAVE- greyed out. SEMITONE- down to C-2 reaches 0; a Maschine setting, not
       a Pac-Midi fault (advice given, result not reported).
+- [x] Debug build's file writes moved off the audio thread (#3), 2026-12-20, branch
+      `debug-log-thread`: `DebugLog.h` queues up to 512 lines without blocking
+      and a normal-priority thread writes them every 100 ms; the release build does not compile it.
+      Test-first. Critic: Opus (stronger than the Sonnet worker, below the Fable tier; no override
+      set): 7 low/medium findings, all applied, except the per-instance tag suggested in one (the
+      old log had none). Tests also pass under the thread sanitizer on the Mac. Docker debug and
+      release builds: validator 47/47, tests pass. Build 0.4.3. Not yet run on the device, so it
+      is not confirmed that this was the cause of the hang.
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
 - [ ] USB to a MiniFreak on the M+ USB host port: not tested (no host-port device seen yet). (#6)
-- [ ] Earlier Maschine hang during fast live play with the DEBUG build (file writes in
-      process()): cause not confirmed; the release build has not hung. A Maschine+ hang was seen
-      again this session while testing the G11 (#12); build installed at the time (debug vs
-      release) was not confirmed before the reboot. (#3)
+- [ ] Earlier Maschine hang during fast live play with the DEBUG build: its likely cause (file
+      writes in process()) is fixed above; needs fast live play with the new debug build on the
+      device. A hang was also seen while testing the G11 (#12), with the installed build (debug
+      or release) not confirmed. (#3)
 - [ ] Reading patch names from the MiniFreak, VE-500, G11 (proprietary USB protocols). (#8)
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
 - [ ] Pac-Man-themed splash screen and panel via Lua (#2): not started; see the #7 note above for

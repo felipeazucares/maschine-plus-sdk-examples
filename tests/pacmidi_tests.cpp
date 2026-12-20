@@ -4,11 +4,17 @@
 // Tests of Pac-Midi's mapping. Same style as common_tests: a failed CHECK prints its line, and
 // the exit status is the number of failures.
 
+#include "DebugLog.h"
 #include "PacMidiMap.h"
 
+#include <unistd.h>
+
+#include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -303,6 +309,95 @@ void testPacerChangeOnly()
     CHECK(!p.isRepeat(a, true));
 }
 
+// The whole of a file, or "" if there is none.
+std::string contents(const char *path)
+{
+    std::string text;
+    if (FILE *f = fopen(path, "r")) {
+        for (int c; (c = fgetc(f)) != EOF;) text += static_cast<char>(c);
+        fclose(f);
+    }
+    return text;
+}
+
+void testDebugLog()
+{
+    const std::string name = "/tmp/pacmidi_log_test." + std::to_string(getpid());
+    const char *path = name.c_str();
+    remove(path);
+    {
+        DebugLog<4> log(path);
+        // Queueing a line does no file I/O.
+        log.line("send PC %d", 1);
+        log.line("send PC %d", 2);
+        CHECK(contents(path).empty());
+        log.flush();
+        CHECK(contents(path) == "send PC 1\nsend PC 2\n");
+
+        // A full queue drops the new lines, and says how many.
+        for (int i = 3; i <= 8; ++i) log.line("send PC %d", i);
+        log.flush();
+        CHECK(contents(path) == "send PC 1\nsend PC 2\nsend PC 3\nsend PC 4\nsend PC 5\n"
+                                "send PC 6\n2 lines dropped\n");
+
+        // A line too long for its slot is cut short.
+        remove(path);
+        log.line("%s", std::string(500, 'x').c_str());
+        log.flush();
+        CHECK(contents(path) == std::string(kLogLine - 1, 'x') + "\n");
+    }
+    remove(path);
+    // The thread writes what is queued, and stop() writes the rest.
+    {
+        DebugLog<64> log(path);
+        log.start();
+        log.line("a");
+        for (int i = 0; i < 100 && contents(path).empty(); ++i) usleep(20000);
+        CHECK(contents(path) == "a\n");
+        log.line("b");
+        log.stop();
+        CHECK(contents(path) == "a\nb\n");
+        log.start();  // and can start again
+        log.line("c");
+    }  // destroyed while running
+    CHECK(contents(path) == "a\nb\nc\n");
+    remove(path);
+    // A queue filled from one thread while another writes keeps the lines whole and in order.
+    {
+        DebugLog<8> log(path);
+        std::atomic<bool> done {false};
+        std::thread producer([&log, &done] {
+            for (int i = 0; i < 2000; ++i) {
+                log.line("%d", i);
+                if (i % 4 == 3) usleep(100);  // leaves the writer time to make room
+            }
+            done = true;
+        });
+        while (!done) log.flush();
+        producer.join();
+        log.flush();
+        int last = -1, written = 0, dropped = 0;
+        if (FILE *f = fopen(path, "r")) {
+            char text[kLogLine + 1];
+            while (fgets(text, sizeof text, f)) {
+                int n = 0;
+                if (strstr(text, "dropped")) {
+                    CHECK(sscanf(text, "%d", &n) == 1);
+                    dropped += n;
+                } else {
+                    CHECK(sscanf(text, "%d", &n) == 1 && n > last);
+                    last = n;
+                    ++written;
+                }
+            }
+            fclose(f);
+        }
+        CHECK(written + dropped == 2000);
+        CHECK(written > 100);  // far more than the queue holds: both threads ran together
+    }
+    remove(path);
+}
+
 } // namespace
 
 int main()
@@ -321,6 +416,7 @@ int main()
     testPacerGap();
     testPacerOff();
     testPacerChangeOnly();
+    testDebugLog();
     printf(failures ? "%d CHECK(s) failed\n" : "all tests passed\n", failures);
     return failures;
 }
