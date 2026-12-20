@@ -2,7 +2,7 @@
 
 ## Current Work
 Pac-Midi (plugins/pacmidi). PR #17 merged (#11 closed). The splash screen works on the device and
-is on `splash-screen`, with a PR to `main`.
+is merged into `main` by PR #18. Nothing in flight.
 
 ## Recent Changes
 Merged: #16 (debug log off the audio thread, #3), #17 (Name Edit, First Patch, per-channel
@@ -33,6 +33,5 @@ Overlay: sh plugins/pacmidi/custom-resources/install.sh, then Scripts RELOAD.
 PRs go to the fork felipeazucares/maschine-plus-sdk-examples, never NI's repo.
 
 ## Next Steps
-1. Merge the splash PR when asked.
-2. Device test of the debug build for #3.
-3. #5, #6, #9; then #8 and the panel part of #2.
+1. Device test of the debug build for #3.
+2. #5, #6, #9; then #8 and the panel part of #2.

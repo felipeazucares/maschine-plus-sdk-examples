@@ -96,7 +96,7 @@ Later work goes through a branch and a PR into `main`.
       unit tests pass under the thread sanitizer and the overlay under Lua 5.1 on the Mac side.
       User reports it "works brilliantly" on the Maschine+ (2026-12-20).
 - [x] PR #17 (patch numbers on the pads, Name Edit) merged into `main` (49d1edb), closing #11.
-- [x] Splash screen (#2), 2026-12-20, branch `splash-screen`: shown the first time Pac-Midi is
+- [x] Splash screen (#2), 2026-12-20, merged into `main` by PR #18 (097c87b): shown the first time Pac-Midi is
       focused after the scripts load; installed with `custom-resources/install.sh`, which adds its
       lines to copies of the device's own controller script and stylesheet. User reports it "works
       brilliantly" on the Maschine+. Checked against stand-ins under Lua 5.1 and busybox. Not run
