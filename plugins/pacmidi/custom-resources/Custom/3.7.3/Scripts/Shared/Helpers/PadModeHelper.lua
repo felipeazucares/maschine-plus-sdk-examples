@@ -363,9 +363,9 @@ function PadModeHelper.resetViewRoot()
 end
 
 ------------------------------------------------------------------------------------------------------------------------
--- Pac-Midi Custom Resources patch (see plugins/pacmidi/custom-resources/README.md): Pac-Midi sends a note's
--- Program Change as the note's own pitch, unchanged, so the pad showing that pitch is already showing the PC
--- number it will send (except with Patches/Bank below 128: the pad then still shows the note number, not the PC).
+-- Pac-Midi Custom Resources patch (see plugins/pacmidi/custom-resources/README.md): shows on each pad in
+-- Keyboard mode the number of the patch that the pad selects, as the synth shows it. Pac-Midi works the numbers
+-- out from its knobs and writes them to a file, one line for each note.
 -- isPacMidiFocused() names the condition the patch below checks before swapping the label.
 -- pcall-wrapped: this runs on every pad refresh for every plug-in, so a firmware API this overlay guessed wrong
 -- about must fail safe here rather than break Keyboard mode for plug-ins that have nothing to do with Pac-Midi.
@@ -385,6 +385,38 @@ function PadModeHelper.isPacMidiFocused()
     end)
 
     return Ok and Result or false
+
+end
+
+------------------------------------------------------------------------------------------------------------------------
+
+-- Pac-Midi patch: the label of a note from Pac-Midi's file. The note number if the file cannot be read, so that
+-- a missing file, or a firmware without the io library, leaves the pads usable.
+-- The pads are drawn one at a time, lowest note first, so the file is read once per redraw: again only when
+-- the note asked for is not above the one before.
+local PacMidiLabels, PacMidiLastKey
+
+function PadModeHelper.pacMidiLabel(Key)
+
+    if not PacMidiLabels or Key <= PacMidiLastKey then
+        PacMidiLabels = {}
+        local File
+        pcall(function()
+            File = io.open("/run/media/mmcblk0p1/pacmidi-pads.txt", "r")
+            if not File then
+                return
+            end
+            for Line in File:lines() do
+                PacMidiLabels[#PacMidiLabels + 1] = Line
+            end
+        end)
+        if File then
+            pcall(File.close, File)
+        end
+    end
+    PacMidiLastKey = Key
+
+    return PacMidiLabels[Key + 1] or tostring(Key)
 
 end
 
@@ -418,11 +450,11 @@ local function getScreenPadButtonStateKeyboardMode(Index)
         Enabled = Key < 128
         local Sound = NI.DATA.StateHelper.getFocusSound(App)
 
-        -- Pac-Midi patch: show the Program Change number (= Key, unchanged) instead of the note name.
+        -- Pac-Midi patch: show the patch number instead of the note name.
         -- Not while chord-edit is on: that state still reaches this branch (it only picks RootNote,
         -- above), but its pads represent a chord being built, not individual programs.
         if PadModeHelper.isPacMidiFocused() and not PadModeHelper.ChordEditModeEnabled then
-            Text = Enabled and tostring(Key) or ""
+            Text = Enabled and PadModeHelper.pacMidiLabel(Key) or ""
         else
             Text = Enabled and ((Sound and Sound:isKeySwitch(Key) and NI.UTILS.ScaleHelper.getNoteNameChromatic(Key))
                     or ScaleEngine:getNoteName(RootNote, Key)) or ""

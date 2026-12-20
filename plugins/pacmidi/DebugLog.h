@@ -5,16 +5,12 @@
 // time, so line() only queues the text in memory and a thread of this class writes it out.
 #pragma once
 
-#include <pthread.h>
+#include "Poller.h"
 
 #include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
-#include <mutex>
 #include <string>
-#include <thread>
 
 namespace pacmidi {
 
@@ -54,21 +50,11 @@ public:
     }
 
     void start() {
-        if (writer.joinable()) return;
-        stopping = false;
-        writer = std::thread([this] { run(); });
+        writer.start([this] { flush(); });
     }
 
     // Ends the thread, after it has written what is queued.
-    void stop() {
-        if (!writer.joinable()) return;
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            stopping = true;
-        }
-        wake.notify_one();
-        writer.join();
-    }
+    void stop() { writer.stop(); }
 
     // Appends what is queued to the file. The thread does this; call it only while it is stopped.
     // A file that does not open leaves the lines queued.
@@ -92,28 +78,10 @@ public:
     }
 
 private:
-    void run() {
-        // Not at a real-time priority, whatever the thread that started this one runs at.
-        const sched_param normal {};
-        pthread_setschedparam(pthread_self(), SCHED_OTHER, &normal);
-        std::unique_lock<std::mutex> lock(mutex);
-        // Woken by time, not by line(), which must not make system calls.
-        bool last = false;
-        while (!last) {
-            last = wake.wait_for(lock, std::chrono::milliseconds(100), [this] { return stopping; });
-            lock.unlock();  // so that stop() never waits for the lock behind a slow write
-            flush();
-            lock.lock();
-        }
-    }
-
     const std::string path;
     char slot[Lines][kLogLine] {};
     std::atomic<unsigned> head {0}, tail {0}, dropped {0};  // head and tail only ever count up
-    std::thread writer;
-    std::mutex mutex;
-    std::condition_variable wake;
-    bool stopping = false;  // guarded by mutex
+    Poller writer;  // last, so that it stops before what it reads goes
 };
 
 } // namespace pacmidi

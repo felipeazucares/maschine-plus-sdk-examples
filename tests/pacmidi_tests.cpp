@@ -84,6 +84,18 @@ void testDefaults()
     CHECK(kVersion == 7);
     CHECK(kChoices[kVersion] == 2);
     CHECK(kDefaults[kVersion] == 0);
+    // Name Edit was added at the end, and starts off.
+    CHECK(kNumbering == 9 && kNaming == 10);
+    CHECK(kChoices[kNaming] == 2 && kDefaults[kNaming] == 0);
+    // Its spacers fill the rest of its page, so that the eight letters share the next one.
+    CHECK(kSecondPageKnobs + kNameSpacers == 8 && kNameLetters == 8);
+    // Each saved knob goes to its own field.
+    CHECK(kDeviceParams[0] == kBankLsb && kDeviceFields[0] == &Device::lsb);
+    CHECK(kDeviceParams[1] == kPerBank && kDeviceFields[1] == &Device::perBank);
+    CHECK(kDeviceParams[2] == kNumbering && kDeviceFields[2] == &Device::numbering);
+    CHECK(kDeviceParams[3] == kFirstPatch && kDeviceFields[3] == &Device::firstPatch);
+    // First Patch was added after it: patches counted from 0 or from 1.
+    CHECK(kFirstPatch == 11 && kChoices[kFirstPatch] == 2 && kDefaults[kFirstPatch] == 0);
     // Every parameter has a real choice count and a default inside it: a short aggregate
     // initializer zero-fills a forgotten entry, which testStep's loops would pass vacuously
     // rather than catch, so this is pinned down directly instead.
@@ -134,7 +146,7 @@ void testPatchesPerBank()
 void testPatchNumber()
 {
     // #11. Program numbering shows what was sent; Global counts on through the banks, from 0.
-    CHECK(kNumbering == 9 && kParamCount == 10);
+    CHECK(kNumbering == 9 && kParamCount == 12);
     CHECK(kChoices[kNumbering] == 2 && kDefaults[kNumbering] == 0);
     CHECK(patchNumber({1, 5}, 128, false) == 5);
     CHECK(patchNumber({2, 0}, 128, false) == 0);
@@ -144,7 +156,7 @@ void testPatchNumber()
     CHECK(patchNumber({0, 7}, 128, true) == 7);   // Bank Off counts as the first bank
     // The readout is "-" and then every number there can be.
     CHECK(patchNumber({128, 127}, 128, true) == 16383);
-    CHECK(kChoices[kLast] == 1 + 16384);
+    CHECK(kChoices[kLast] == 1 + 16385);  // "-", then 0..16384, the last one counted from 1
 }
 
 void testDeviceLines()
@@ -191,10 +203,12 @@ void testDeviceFile()
 void testLastShown()
 {
     // The choice index of Last PC: 0 is "-", shown until a note has been sent.
-    CHECK(lastShown({0, 0}, 0, false) == 0);
-    CHECK(lastShown({0, 0}, 0, true) == 0);
-    CHECK(lastShown({2, 0}, 128, false) == 1);
-    CHECK(lastShown({2, 0}, 128, true) == 129);
+    CHECK(lastShown({0, 0}, 0, false, 1) == 0);
+    CHECK(lastShown({0, 0}, 0, true, 0) == 0);
+    CHECK(lastShown({2, 0}, 128, false, 0) == 1);
+    CHECK(lastShown({2, 0}, 128, true, 0) == 129);
+    CHECK(lastShown({2, 0}, 128, true, 1) == 130);  // counted from 1: patch 129
+    CHECK(lastShown({128, 127}, 128, true, 1) == kChoices[kLast] - 1);
 }
 
 void testSpelling()
@@ -223,7 +237,8 @@ void testSavedDevices()
     Device d[16];
     d[0] = {"G11", 1, 3};        // LSB 0, 4 per bank
     d[1] = {"", 0, -1};          // LSB Off, no name
-    d[15] = {"A B=C", -1, 127};
+    d[15] = {"A B=C", -1, 127, 1, 1};
+    d[2] = {"", -1, -1, 0, 0};
     FILE *f = tmpfile();
     CHECK(f);
     if (!f) return;
@@ -231,13 +246,15 @@ void testSavedDevices()
     rewind(f);
     char text[128] = {};
     CHECK(fread(text, 1, sizeof text - 1, f) > 0);
-    CHECK(std::string(text) == "1=G11\n1.lsb=0\n1.perbank=4\n2.lsb=off\n16=A B=C\n16.perbank=128\n");
+    CHECK(std::string(text) == "1=G11\n1.lsb=0\n1.perbank=4\n2.lsb=off\n3.numbering=program\n3.first=0\n"
+                               "16=A B=C\n16.perbank=128\n16.numbering=global\n16.first=1\n");
     rewind(f);
     Device back[16];
     readDevices(f, back);
     fclose(f);
     for (int i = 0; i < 16; ++i)
-        CHECK(back[i].name == d[i].name && back[i].lsb == d[i].lsb && back[i].perBank == d[i].perBank);
+        CHECK(back[i].name == d[i].name && back[i].lsb == d[i].lsb && back[i].perBank == d[i].perBank &&
+              back[i].numbering == d[i].numbering && back[i].firstPatch == d[i].firstPatch);
 }
 
 void testSettingLines()
@@ -249,6 +266,39 @@ void testSettingLines()
                             "3.perbank=off", "17.lsb=1", "0.lsb=1", "3.bank=1", "3=x", "lsb=1"})
         CHECK(!parseSettingLine(bad, d));
     CHECK(d[2].lsb == 128 && d[2].perBank == 0 && d[2].name.empty());
+    CHECK(parseSettingLine("4.numbering=global", d) && d[3].numbering == 1);
+    CHECK(parseSettingLine("4.first=1\n", d) && d[3].firstPatch == 1);
+    for (const char *bad : {"4.numbering=1", "4.numbering=", "4.first=2", "4.first=off"})
+        CHECK(!parseSettingLine(bad, d));
+    CHECK(d[3].numbering == 1 && d[3].firstPatch == 1);
+}
+
+void testPadLabels()
+{
+    // A MiniFreak counts from 1 through the banks: bank 1 starts at 1, bank 2 at 129.
+    CHECK(padLabel(0, 1, 128, true, 1) == "1");
+    CHECK(padLabel(0, 2, 128, true, 1) == "129");
+    CHECK(padLabel(127, 4, 128, true, 1) == "512");
+    CHECK(padLabel(5, 2, 128, false, 1) == "6");    // the program alone, from 1
+    CHECK(padLabel(5, 2, 128, false, 0) == "5");    // the note number, as before
+    CHECK(padLabel(5, 0, 4, false, 0) == "1");      // 4 to a bank (#12)
+    CHECK(padLabel(5, 0, 4, true, 1) == "6");
+    CHECK(padLabel(9, 0, 128, true, 1) == "10");   // Bank Off counts as the first bank
+    CHECK(padLabel(127, 128, 4, true, 1).empty());  // past the last bank: nothing is sent
+
+    FILE *f = tmpfile();
+    CHECK(f);
+    if (!f) return;
+    CHECK(writePadLabels(f, 2, 128, true, 1));
+    rewind(f);
+    char line[16];
+    int lines = 0;
+    while (fgets(line, sizeof line, f)) {
+        CHECK(std::string(line) == std::to_string(129 + lines) + "\n");
+        ++lines;
+    }
+    fclose(f);
+    CHECK(lines == 128);
 }
 
 void testPacerGap()
@@ -413,6 +463,7 @@ int main()
     testSpelling();
     testSavedDevices();
     testSettingLines();
+    testPadLabels();
     testPacerGap();
     testPacerOff();
     testPacerChangeOnly();

@@ -4,9 +4,11 @@
 // Pac-Midi: each incoming note sends Bank Select + Program Change to external gear.
 // Note number = program. The Bank knob sets the bank; velocity is ignored. With Patches/Bank
 // below 128, the notes run on through the banks instead (see targetFor()). Each channel can be
-// given a device name, spelled on the second page of knobs, which is saved with that channel's Bank
-// LSB and Patches/Bank.
+// given a device name, spelled on the third page of knobs (with Name Edit on), which is saved with that channel's Bank
+// LSB, Patches/Bank, Numbering and First Patch. The patch number of every note is also written
+// to a file, for the Keyboard-mode overlay in custom-resources/ to show on the pads.
 #include "PacMidiMap.h"
+#include "Poller.h"
 #ifdef PACMIDI_DEBUG_LOG
 #include "DebugLog.h"
 #endif
@@ -52,12 +54,15 @@ constexpr const char *kVersionText = LAB_PLUGIN_VERSION;
 // same instant as the Bank Select. Not yet tested on a MiniFreak: tune it there.
 constexpr long kMessageGapNs = 2'000'000;
 
-// The device of each channel: its name (#1), Bank LSB and Patches/Bank. Shared by every project and instance.
+// The device of each channel: its name (#1) and settings. Shared by every project and instance.
 constexpr const char *kDevicesPath = "/run/media/mmcblk0p1/pacmidi-devices.txt";
 constexpr const char *kDevicesTempPath = "/run/media/mmcblk0p1/pacmidi-devices.tmp";
+// The pad labels, read by custom-resources/.../PadModeHelper.lua. One file: the instance that
+// last changed or was switched on wins.
+constexpr const char *kPadsPath = "/run/media/mmcblk0p1/pacmidi-pads.txt";
 
-// Last PC: "-", then a number up to 16383. It makes its text when asked, rather than holding a
-// list of 16385 strings.
+// Last PC: "-", then a number up to 16384. It makes its text when asked, rather than holding a
+// list of 16386 strings.
 class NumberReadout : public Parameter {
 public:
     NumberReadout(const TChar *title, ParamID id)
@@ -95,6 +100,11 @@ private:
 
 class Plugin : public SingleComponentEffect {
 public:
+    Plugin() {
+        for (auto &channel : saved)
+            for (auto &s : channel) s.store(-1, std::memory_order_relaxed);
+    }
+
     static FUnknown *createInstance(void *) { return static_cast<IAudioProcessor *>(new Plugin); }
 
     tresult PLUGIN_API initialize(FUnknown *context) override {
@@ -132,7 +142,28 @@ public:
         auto *ver = new StringListParameter(STR16("Version"), kVersion);
         for (int i = 0; i < kChoices[kVersion]; ++i) appendText(ver, kVersionText);
         addParameter(ver);
-        // The second page of knobs: the selected channel's name, a letter to a knob (#1).
+        // The second page (#11). Last PC only shows what was sent, but is not marked
+        // read-only, or Maschine+ would leave it off; process() puts it back if it is turned.
+        parameters.addParameter(new NumberReadout(STR16("Last PC"), kLast));
+        auto *numbering = new StringListParameter(STR16("Numbering"), kNumbering);
+        appendText(numbering, "Program");
+        appendText(numbering, "Global");
+        addParameter(numbering);
+        auto *first = new StringListParameter(STR16("First Patch"), kFirstPatch);
+        appendText(first, "0");
+        appendText(first, "1");
+        addParameter(first);
+        auto *naming = new StringListParameter(STR16("Name Edit"), kNaming);
+        appendText(naming, "Off");
+        appendText(naming, "On");
+        addParameter(naming);
+        // With Name Edit on, the third page: the selected channel's name, a letter to a knob (#1).
+        for (int i = 0; i < kNameSpacers; ++i) {
+            auto *spacer = new StringListParameter(STR16("-"), kSpacerFirst + i);
+            appendText(spacer, " ");
+            appendText(spacer, " ");
+            parameters.addParameter(spacer);
+        }
         for (int i = 0; i < kNameLetters; ++i) {
             char title[16];
             snprintf(title, sizeof title, "Name %d", i + 1);
@@ -146,17 +177,15 @@ public:
             }
             parameters.addParameter(letter);
         }
-        // The third page (#11). Last PC only shows what was sent, but is not marked
-        // read-only, or Maschine+ would leave it off; process() puts it back if it is turned.
-        parameters.addParameter(new NumberReadout(STR16("Last PC"), kLast));
-        auto *numbering = new StringListParameter(STR16("Numbering"), kNumbering);
-        appendText(numbering, "Program");
-        appendText(numbering, "Global");
-        addParameter(numbering);
 
         // Now that the knobs exist: what is saved for the first channel.
         applyDevice(shownChannel(), false);
         showName();
+        showNameKnobs();
+        // Nothing is written until something changes or the plug-in is switched on, so that a
+        // host that only loads it to look leaves the file alone.
+        padsWritten = padsNow();
+        padWriter.start([this] { writePads(); });
 
         if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) {
             seq = nullptr;
@@ -181,12 +210,16 @@ public:
         const tresult r = SingleComponentEffect::setParamNormalized(id, v);
         if (r != kResultOk) return r;
         if (id == kChannel && shownChannel() != channel) {
+            value[kChannel].store(shownChannel(), std::memory_order_relaxed);  // see saveDevice()
             loadDevices();
             applyDevice(shownChannel(), true);
             showName();
-        } else if (id == kBankLsb || id == kPerBank ||
+            refreshLast.store(true, std::memory_order_release);  // the numbering may have changed
+        } else if (id == kBankLsb || id == kPerBank || id == kNumbering || id == kFirstPatch ||
                    (id >= kLetterFirst && id < kLetterFirst + kNameLetters)) {
             saveDevice();
+        } else if (id == kNaming) {
+            showNameKnobs();
         }
         return r;
     }
@@ -194,11 +227,13 @@ public:
     // Not on the audio thread: look the outputs up again, e.g. after a device was plugged in.
     tresult PLUGIN_API setActive(TBool state) override {
         if (state && seq) resolveAll();
+        if (state) padsWritten.store(-1, std::memory_order_relaxed);  // write the file again
         pacer.forget();  // the synth may have changed patch since: send the next one
         return SingleComponentEffect::setActive(state);
     }
 
     tresult PLUGIN_API terminate() override {
+        padWriter.stop();
         if (seq) {
             if (queue >= 0) snd_seq_free_queue(seq, queue);
             snd_seq_close(seq);
@@ -233,7 +268,8 @@ public:
         loadDevices();
         applyDevice(shownChannel(), false);
         showName();
-        refreshLast.store(true, std::memory_order_release);  // Numbering may have changed
+        showNameKnobs();
+        refreshLast.store(true, std::memory_order_release);  // the numbering may have changed
         return kResultOk;
     }
 
@@ -253,7 +289,8 @@ public:
         bool refresh = refreshLast.exchange(false, std::memory_order_acquire);
 
         // A new channel brings its device's settings, before the block's own knob changes.
-        if (IParameterChanges *changes = data.inputParameterChanges) followChannel(*changes, data);
+        if (IParameterChanges *changes = data.inputParameterChanges)
+            if (followChannel(*changes, data)) refresh = true;
 
         // Only the last point of each parameter in the block counts, and it applies before the
         // block's notes, whatever its sample offset: a Bank change and a note in the same block
@@ -267,9 +304,11 @@ public:
                 const ParamID id = q->getParameterId();
                 // Only a value that differs, so that a host that sends a report back does not
                 // start a loop.
-                if ((id == kLast || id == kNumbering) &&
+                if ((id == kLast || id == kNumbering || id == kFirstPatch) &&
                     step(v, kChoices[id]) != value[id].load(std::memory_order_relaxed))
                     refresh = true;
+                // Name Edit is only stored here, for getState(): the knobs it shows follow
+                // setParamNormalized().
                 if (id < kParamCount && id != kLast && id != kVersion)
                     value[id].store(step(v, kChoices[id]), std::memory_order_relaxed);
             }
@@ -355,10 +394,11 @@ private:
         showLast(data, offset);
     }
 
-    // Puts the last note's number, as Numbering has it, into Last PC and tells the host.
+    // Puts the last note's number, as Numbering and First Patch have it, into Last PC and tells the host.
     void showLast(ProcessData &data, int32 offset) {
         const bool global = value[kNumbering].load(std::memory_order_relaxed) == 1;
-        value[kLast].store(lastShown(lastSent, lastPerBank, global), std::memory_order_relaxed);
+        const int first = value[kFirstPatch].load(std::memory_order_relaxed);
+        value[kLast].store(lastShown(lastSent, lastPerBank, global, first), std::memory_order_relaxed);
         report(data, offset);
     }
 
@@ -375,35 +415,32 @@ private:
 
     // Copies the settings to where the audio thread may read them.
     void publish() {
-        for (int i = 0; i < 16; ++i) {
-            savedLsb[i].store(devices[i].lsb, std::memory_order_relaxed);
-            savedPerBank[i].store(devices[i].perBank, std::memory_order_relaxed);
-        }
+        for (int c = 0; c < 16; ++c)
+            for (int k = 0; k < kDeviceSettings; ++k)
+                saved[c][k].store(devices[c].*kDeviceFields[k], std::memory_order_relaxed);
     }
 
-    // What Bank LSB or Patches/Bank is for a channel: what is saved, or else the default.
-    int setting(unsigned id, int channel) const {
-        const int saved = (id == kBankLsb ? savedLsb : savedPerBank)[channel].load(std::memory_order_relaxed);
-        return saved >= 0 ? saved : kDefaults[id];
+    // What the knob kDeviceParams[k] is for a channel: what is saved, or else the default.
+    int setting(int k, int channel) const {
+        const int s = saved[channel][k].load(std::memory_order_relaxed);
+        return s >= 0 ? s : kDefaults[kDeviceParams[k]];
     }
 
-    bool isSaved(unsigned id, int channel) const {
-        return (id == kBankLsb ? savedLsb : savedPerBank)[channel].load(std::memory_order_relaxed) >= 0;
-    }
-
-    // Turns Bank LSB and Patches/Bank to the channel's settings. Without `orDefault`, a setting
-    // that is not saved stays as it is.
+    // Turns the device's knobs to the channel's settings. Without `orDefault`, a setting that is
+    // not saved stays as it is.
     void applyDevice(int channel, bool orDefault) {
-        for (unsigned id : {kBankLsb, kPerBank}) {
-            if (!orDefault && !isSaved(id, channel)) continue;
-            const int v = setting(id, channel);
+        for (int k = 0; k < kDeviceSettings; ++k) {
+            if (!orDefault && saved[channel][k].load(std::memory_order_relaxed) < 0) continue;
+            const unsigned id = kDeviceParams[k];
+            const int v = setting(k, channel);
             value[id].store(v, std::memory_order_relaxed);
             SingleComponentEffect::setParamNormalized(id, normal(v, kChoices[id]));
         }
     }
 
-    // The same on the audio thread, for a channel that changes there.
-    void followChannel(IParameterChanges &changes, ProcessData &data) {
+    // The same on the audio thread, for a channel that changes there. True if it did.
+    bool followChannel(IParameterChanges &changes, ProcessData &data) {
+        bool followed = false;
         for (int32 i = 0; i < changes.getParameterCount(); ++i) {
             IParamValueQueue *q = changes.getParameterData(i);
             if (!q || q->getParameterId() != kChannel || q->getPointCount() == 0) continue;
@@ -411,8 +448,10 @@ private:
             if (q->getPoint(q->getPointCount() - 1, offset, v) != kResultTrue) continue;
             const int channel = step(v, kChoices[kChannel]);
             if (channel == value[kChannel].load(std::memory_order_relaxed)) continue;
-            for (unsigned id : {kBankLsb, kPerBank}) {
-                const int s = setting(id, channel);
+            followed = true;
+            for (int k = 0; k < kDeviceSettings; ++k) {
+                const unsigned id = kDeviceParams[k];
+                const int s = setting(k, channel);
                 value[id].store(s, std::memory_order_relaxed);
                 int32 index = 0, point = 0;
                 if (data.outputParameterChanges)
@@ -420,6 +459,34 @@ private:
                         out->addPoint(0, normal(s, kChoices[id]), point);
             }
         }
+        return followed;
+    }
+
+    // What the pad labels depend on, in one number.
+    int padsNow() const {
+        const auto at = [this](unsigned id) { return value[id].load(std::memory_order_relaxed); };
+        return ((at(kBank) * kChoices[kPerBank] + at(kPerBank)) * 2 + at(kNumbering)) * 2 +
+               at(kFirstPatch);
+    }
+
+    // Writes the number of every note's patch, for the pads in Keyboard mode, if that has changed
+    // since it was last written. padWriter's thread only, which sees changes made on the audio
+    // thread as well as the host's.
+    void writePads() {
+        const int now = padsNow();
+        if (padsWritten.exchange(now, std::memory_order_relaxed) == now) return;
+        const int first = now % 2, global = now / 2 % 2, rest = now / 4;
+        bool done = false;  // a write that fails is tried again
+        // A temporary file of this instance's own, as others may be writing theirs.
+        char temp[96];
+        snprintf(temp, sizeof temp, "%s.%p", kPadsPath, static_cast<void *>(this));
+        if (FILE *f = fopen(temp, "w")) {
+            const bool written = writePadLabels(f, rest / kChoices[kPerBank],
+                                                rest % kChoices[kPerBank] + 1, global == 1, first);
+            done = fclose(f) == 0 && written && rename(temp, kPadsPath) == 0;
+            if (!done) remove(temp);
+        }
+        if (!done) padsWritten.store(-1, std::memory_order_relaxed);
     }
 
     int shownChannel() { return step(getParamNormalized(kChannel), kChoices[kChannel]); }
@@ -434,24 +501,46 @@ private:
         if (componentHandler) componentHandler->restartComponent(kParamValuesChanged);
     }
 
-    // A letter, Bank LSB or Patches/Bank knob was turned: saves all of them for the channel.
+    // Shows the letter knobs and their spacers if Name Edit is on. Maschine+ leaves read-only
+    // parameters off its displays, so that is how they are taken away.
+    void showNameKnobs() {
+        const bool on = step(getParamNormalized(kNaming), kChoices[kNaming]) == 1;
+        const int32 flags = on ? ParameterInfo::kCanAutomate | ParameterInfo::kIsList
+                               : ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden;
+        bool changed = false;
+        auto set = [&](ParamID id) {
+            Parameter *p = parameters.getParameter(id);
+            if (!p || p->getInfo().flags == flags) return;
+            p->getInfo().flags = flags;
+            changed = true;
+        };
+        for (int i = 0; i < kNameSpacers; ++i) set(kSpacerFirst + i);
+        for (int i = 0; i < kNameLetters; ++i) set(kLetterFirst + i);
+        if (changed && componentHandler) componentHandler->restartComponent(kParamTitlesChanged);
+    }
+
+    // A letter or one of the device's setting knobs was turned: saves all of them for the channel.
     void saveDevice() {
-        int letters[kNameLetters], before[kNameLetters];
+        int letters[kNameLetters], before[kNameLetters], now[kDeviceSettings];
         for (int i = 0; i < kNameLetters; ++i)
             letters[i] = step(getParamNormalized(kLetterFirst + i), kAlphabetSize);
         const int channel = shownChannel();
-        const int lsb = step(getParamNormalized(kBankLsb), kChoices[kBankLsb]);
-        const int perBank = step(getParamNormalized(kPerBank), kChoices[kPerBank]);
+        for (int k = 0; k < kDeviceSettings; ++k)
+            now[k] = step(getParamNormalized(kDeviceParams[k]), kChoices[kDeviceParams[k]]);
         loadDevices();
         Device &d = devices[channel];
         lettersOf(d.name, before);
         const bool renamed = spellName(letters) != spellName(before);
+        bool changed = renamed;
+        for (int k = 0; k < kDeviceSettings; ++k) changed |= now[k] != setting(k, channel);
+        // While the audio thread is on another channel than the knobs, they may be showing either
+        // one's settings, as when a host sends back what followChannel() reported: save nothing.
+        if (channel != value[kChannel].load(std::memory_order_relaxed)) return;
         // A host that only repeats what the knobs already show saves nothing.
-        if (!renamed && lsb == setting(kBankLsb, channel) && perBank == setting(kPerBank, channel)) return;
+        if (!changed) return;
         // Unchanged letters leave a name that they cannot show in full, from a hand-written file.
         if (renamed) d.name = spellName(letters);
-        d.lsb = lsb;
-        d.perBank = perBank;
+        for (int k = 0; k < kDeviceSettings; ++k) d.*kDeviceFields[k] = now[k];
         publish();
         // Written aside and renamed, so that a power cut does not leave half a file.
         if (FILE *f = fopen(kDevicesTempPath, "w")) {
@@ -633,11 +722,12 @@ private:
     // (process), hence atomic.
     std::atomic<int> value[kParamCount] = {kDefaults[0], kDefaults[1], kDefaults[2], kDefaults[3],
                                            kDefaults[4], kDefaults[5], kDefaults[6], kDefaults[7],
-                                           kDefaults[8], kDefaults[9]};
+                                           kDefaults[8], kDefaults[9], kDefaults[10],
+                                           kDefaults[11]};
     Device devices[16];  // per channel; never touched by the audio thread
-    // Its Bank LSB and Patches/Bank choices again, for the audio thread; -1 if not saved.
-    std::atomic<int> savedLsb[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-    std::atomic<int> savedPerBank[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    // Their settings again, for the audio thread, in the order of kDeviceParams; -1 if not saved.
+    std::atomic<int> saved[16][kDeviceSettings];
+    std::atomic<int> padsWritten {-1};  // padsNow() of the pad file
     std::atomic<bool> refreshLast {false};  // set by setState, taken by process
     Target lastSent {};  // what Last PC shows; audio thread only
     int lastPerBank = 0;  // 0 until a note has been sent
@@ -646,6 +736,7 @@ private:
     snd_seq_addr_t dest[2] {};
     bool destOk[2] = {false, false};
     long retryIn[2] = {0, 0};  // samples until a missing output is searched for again
+    Poller padWriter;  // last, so that it stops before what it reads goes
 };
 
 } // namespace pacmidi

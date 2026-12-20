@@ -85,6 +85,16 @@ All work now lives on `main`.
       old log had none). Tests also pass under the thread sanitizer on the Mac. Docker debug and
       release builds: validator 47/47, tests pass. Build 0.4.3. Not yet run on the device, so it
       is not confirmed that this was the cause of the hang.
+- [x] Name Edit knob and patch numbers on the pads (#11), 2026-12-20, branch `naming-toggle`: Name
+      Edit (default Off) shows the letter knobs, now on the last page; First Patch (0/1) added;
+      Numbering and First Patch saved per channel; the pad overlay reads the labels Pac-Midi writes
+      to `pacmidi-pads.txt`. Build 0.4.6. Test-first. Critic: Opus (stronger than the Sonnet
+      worker, below the Fable tier; no override set): 11 findings and some test gaps. Applied,
+      except: live page redraw needs a device check, instances share one pad file, the blank
+      knobs can be automated (removing that might hide them); a channel with nothing saved going
+      back to Program is documented. Docker debug and release builds: validator 47/47, tests pass;
+      unit tests pass under the thread sanitizer and the overlay under Lua 5.1 on the Mac side.
+      User reports it "works brilliantly" on the Maschine+ (2026-12-20).
 
 ## Open
 - [ ] MiniFreak bank 4 (CC#0 = 3): inferred, not tested. (#5)
@@ -97,8 +107,6 @@ All work now lives on `main`.
 - [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
 - [ ] Pac-Man-themed splash screen and panel via Lua (#2): not started; see the #7 note above for
       the panel mechanism it would use.
-- [ ] #11: the Keyboard-mode pads still show note numbers, not global numbers: the overlay's Lua
-      has no known way to read the plug-in's parameters.
 - [ ] Not separately confirmed on the device: whether Last PC gets recorded as automation, and
       whether a reloaded project's old knob values can overwrite a newer saved name or setting.
 
