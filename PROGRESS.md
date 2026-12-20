@@ -108,7 +108,7 @@ Later work goes through a branch and a PR into `main`.
 - [x] Closed at the user's request, 2026-12-20: #2 (splash done, Pac-Man panel not to be built),
       #3 (fix merged, debug build never tried on the device) and #5 (MiniFreak bank 4; no test
       result was reported).
-- [x] Docs, 2026-12-20, branch `pacmidi-docs`: user guide added (`plugins/pacmidi/README.md`) and
+- [x] Docs, 2026-12-20, merged into `main` by PR #20 (6df972a): user guide added (`plugins/pacmidi/README.md`) and
       `DESIGN.md` brought up to date. The README's install steps were not run from scratch.
 
 ## Open
