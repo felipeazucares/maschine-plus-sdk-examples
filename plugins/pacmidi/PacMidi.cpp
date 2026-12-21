@@ -174,8 +174,9 @@ public:
             parameters.addParameter(letter);
         }
 
-        // Now that the knobs exist: what is saved for the first channel.
-        applyDevice(shownChannel(), false);
+        // Now that the knobs exist: apply all 16 channels' settings so they are ready when
+        // the user switches, not just the one currently shown.
+        for (int c = 0; c < 16; ++c) applyDevice(c, true);
         showName();
         // Nothing is written until something changes or the plug-in is switched on, so that a
         // host that only loads it to look leaves the file alone.
