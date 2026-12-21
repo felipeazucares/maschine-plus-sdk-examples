@@ -1,0 +1,14 @@
+// PacMidi splash: one 480 x 272 picture per display
+Label#SplashLeft
+{
+    image: url("Maschine/HW/MH1071/Splash/Left.png");
+    width: 480;
+    height: 272;
+}
+
+Label#SplashRight
+{
+    image: url("Maschine/HW/MH1071/Splash/Right.png");
+    width: 480;
+    height: 272;
+}

@@ -117,7 +117,7 @@ Later work goes through a branch and a PR into `main`.
 ## Open
 - [ ] USB to a MiniFreak on the M+ USB host port: not tested (no host-port device seen yet). (#6)
 - [ ] Reading patch names from the MiniFreak, VE-500, G11 (proprietary USB protocols). (#8)
-- [ ] Copyright header says "inMusic NI GmbH" (copied from the repo): confirm the owner. (#9)
+- [x] Copyright header confirmed: LICENSE.txt and all 59 source files use "Copyright (c) 2026 inMusic NI GmbH"; original SDK author was an NI employee (vincenzo.pacella@native-instruments.de). Closed #9.
 - [ ] Not separately confirmed on the device: whether Last PC gets recorded as automation, and
       whether a reloaded project's old knob values can overwrite a newer saved name or setting.
 - [ ] Build 0.4.7: seen running on the device (photo, 2026-12-20: Version 0.4.7, three knob pages);
