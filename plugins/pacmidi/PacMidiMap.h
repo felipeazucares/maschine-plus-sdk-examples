@@ -269,6 +269,44 @@ inline bool recordName(Device &d, const std::string &name)
 // that, knob turns are not taken for the user's (the file beats the project).
 inline bool settled(long long nowMs, long long untilMs) { return nowMs >= untilMs; }
 
+// Writing the devices file waits until the knob has rested, so that turning one through a long
+// list is not a write per step. Each turn starts the wait again.
+class Debounce
+{
+public:
+    void touch(long long nowMs) { last_ = nowMs; pending_ = true; }
+    bool due(long long nowMs, long long quietMs) const { return pending_ && nowMs - last_ >= quietMs; }
+    void clear() { pending_ = false; }
+
+private:
+    long long last_ = 0;
+    bool pending_ = false;
+};
+
+// What was edited of a channel: a bit per setting (its index in kDeviceParams) and one for the name.
+constexpr unsigned kNameField = 1u << kDeviceSettings;
+
+// The fields of `mine` that were edited (`fields`, per channel) go into `all`; everything else
+// stays as it is there.
+inline void mergePending(Device (&all)[16], const Device (&mine)[16], const unsigned (&fields)[16])
+{
+    for (int c = 0; c < 16; ++c) {
+        if (fields[c] & kNameField) all[c].name = mine[c].name;
+        for (int k = 0; k < kDeviceSettings; ++k)
+            if (fields[c] & (1u << k)) all[c].*kDeviceFields[k] = mine[c].*kDeviceFields[k];
+    }
+}
+
+// What is still to write after a write of the channels `written`, which were taken when each
+// channel's edit count was `then`: a channel that was edited again since (`now` differs) is.
+inline unsigned stillPending(unsigned dirty, unsigned written, const unsigned long long (&then)[16],
+                             const unsigned long long (&now)[16])
+{
+    for (int c = 0; c < 16; ++c)
+        if ((written & (1u << c)) && then[c] == now[c]) dirty &= ~(1u << c);
+    return dirty;
+}
+
 // The names are spelled on the device, one knob to a letter. The knobs are not saved in projects
 // (the names have their own file), so their IDs stay clear of the ones above.
 constexpr unsigned kLetterFirst = 100;

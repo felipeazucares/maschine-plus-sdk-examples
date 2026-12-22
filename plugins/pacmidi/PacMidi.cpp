@@ -32,6 +32,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 using namespace Steinberg;
@@ -58,6 +59,8 @@ constexpr long kMessageGapNs = 2'000'000;
 // After a project is loaded, the host may send its knob values back: for this long, knob turns
 // are not saved.
 constexpr long long kSettleMs = 1000;
+// The devices file is written once the knobs have rested for this long (see flushIfDue()).
+constexpr long long kSaveQuietMs = 500;
 
 // The device of each channel: its name (#1) and settings. Shared by every project and instance.
 constexpr const char *kCardDir = "/run/media/mmcblk0p1";
@@ -111,6 +114,12 @@ public:
     Plugin() {
         for (auto &channel : saved)
             for (auto &s : channel) s.store(-1, std::memory_order_relaxed);
+    }
+
+    // Whatever was turned last goes to the file even if the host never calls terminate().
+    ~Plugin() override {
+        padWriter.stop();
+        flushNow();
     }
 
     static FUnknown *createInstance(void *) { return static_cast<IAudioProcessor *>(new Plugin); }
@@ -190,7 +199,10 @@ public:
         // Nothing is written until something changes or the plug-in is switched on, so that a
         // host that only loads it to look leaves the file alone.
         padsWritten = padsNow();
-        padWriter.start([this] { writePads(); });
+        padWriter.start([this] {
+            writePads();
+            flushIfDue();
+        });
 
         if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) {
             seq = nullptr;
@@ -232,12 +244,14 @@ public:
         if (state && seq) resolveAll();
         if (state) padsWritten.store(-1, std::memory_order_relaxed);  // write the file again
         if (state) retryDevices();
+        else flushNow();  // switched off: what was turned last is written now
         pacer.forget();  // the synth may have changed patch since: send the next one
         return SingleComponentEffect::setActive(state);
     }
 
     tresult PLUGIN_API terminate() override {
         padWriter.stop();
+        flushNow();  // what was turned last
         if (seq) {
             if (queue >= 0) snd_seq_free_queue(seq, queue);
             snd_seq_close(seq);
@@ -407,28 +421,40 @@ private:
 
     // Reads the file again, as another instance may have written it. Never on the audio thread,
     // like all of the file handling here. A file that is missing, empty or unreadable changes
-    // nothing that is known (see loadDevicesFile()). True if the file was read.
+    // nothing that is known (see loadDevicesFile()). True if the file was read. The host's
+    // control thread only, which is the only one that changes `devices`.
     bool loadDevices() {
-        // Edits that could not be written yet go first, or reading would replace them.
-        if (dirty) {
-            flushDevices();
+        // Edits that are not written yet go first, or reading would replace them.
+        flushNow();
+        {
+            std::lock_guard<std::mutex> lock(editMutex);
             if (dirty) return false;
         }
-        const Load r = loadDevicesFile(kDevicesPath, devices);
+        Device read[16];
+        copyDevices(read, devices);
+        const Load r = loadDevicesFile(kDevicesPath, read);
         // Not read: perhaps the card is not mounted yet. Look again when the plug-in is switched
-        // on, and write nothing meanwhile (commit()).
+        // on, and write nothing meanwhile (flushNow()).
         loadPending = r != Load::Ok;
 #ifdef PACMIDI_DEBUG_LOG
         if (r != Load::Ok) debugLog.line("devices file not read: %s", r == Load::Missing ? "missing" : "empty");
 #endif
+        if (r == Load::Ok) {
+            std::lock_guard<std::mutex> lock(editMutex);
+            copyDevices(devices, read);
+        }
         publish();
         return r == Load::Ok;
+    }
+
+    static void copyDevices(Device (&to)[16], const Device (&from)[16]) {
+        for (int c = 0; c < 16; ++c) to[c] = from[c];
     }
 
     // When the plug-in is switched on: write what could not be written, and read what could not
     // be read, with what the file has beating what the project had.
     void retryDevices() {
-        if (dirty) flushDevices();
+        flushNow();
         if (!loadPending) return;
         if (loadDevices()) {
             applyDevice(shownChannel(), false);
@@ -437,41 +463,66 @@ private:
         }
     }
 
-    void flushDevices() {
-        commit(-1, [](Device(&)[16]) { return false; });
+    // The writer thread, every 100 ms: writes the edits once the knobs have rested.
+    void flushIfDue() {
+        {
+            std::lock_guard<std::mutex> lock(editMutex);
+            if (!saveWait.due(nowMs(), kSaveQuietMs)) return;
+        }
+        flushNow();
     }
 
-    // Edits the devices, in memory and in the file, as one step. `edit` says if it changed
-    // anything, and `channel` is the one it changed. What cannot be written (no card yet, or a
-    // failed write) is kept in `pendingEdit` and tried again: on top of the file as it is then,
-    // so that neither another instance's change nor a good file is lost. Nothing is written to a
-    // card that is not mounted. True if `edit` changed something.
-    template <class Edit>
-    bool commit(int channel, Edit &&edit) {
-        bool changed = false;
-        const auto all = [&](Device (&d)[16]) {
-            for (int c = 0; c < 16; ++c)
-                if (dirty & (1u << c)) d[c] = pendingEdit[c];
-            changed = edit(d);
-            return changed || dirty != 0;
-        };
+    // Writes the edited channels to the file, on top of the file as it is now, so that neither
+    // another instance's change nor a good file is lost. Nothing is written to a card that is not
+    // mounted. What does not get written stays marked, and is tried again after the next rest.
+    // Not the audio thread. One write at a time; edits made meanwhile are kept for the next one.
+    void flushNow() {
+        std::lock_guard<std::mutex> writing(writeMutex);
+        Device mine[16];
+        unsigned mask;
+        unsigned fields[16];
+        unsigned long long then[16];
+        {
+            std::lock_guard<std::mutex> lock(editMutex);
+            mask = dirty;
+            if (!mask) {
+                saveWait.clear();
+                return;
+            }
+            copyDevices(mine, devices);
+            for (int c = 0; c < 16; ++c) {
+                then[c] = editCount[c];
+                fields[c] = editedFields[c];
+            }
+        }
+        Device work[16];
+        copyDevices(work, mine);
         SaveResult r;
         if (!isMountPoint(kCardDir)) {
-            all(devices);
             r = {false, "mount", ENODEV};
         } else {
-            r = updateDevices(kDevicesPath, kDevicesLockPath, this, devices, all);
+            r = updateDevices(kDevicesPath, kDevicesLockPath, this, work, [&](Device (&all)[16]) {
+                mergePending(all, mine, fields);
+                return true;
+            });
         }
+        std::lock_guard<std::mutex> lock(editMutex);
         if (r.ok) {
-            dirty = 0;
-        } else if (changed && channel >= 0) {
-            dirty |= 1u << channel;
-            pendingEdit[channel] = devices[channel];
+            const unsigned before = dirty;
+            dirty = stillPending(dirty, mask, then, editCount);
+            for (int c = 0; c < 16; ++c)
+                if ((before & ~dirty) & (1u << c)) editedFields[c] = 0;
         }
+        if (dirty) saveWait.touch(nowMs());  // not written, or edited again meanwhile
+        else saveWait.clear();
 #ifdef PACMIDI_DEBUG_LOG
-        if (!r.ok) debugLog.line("devices file not written: %s failed, errno %d", r.step, r.err);
+        // Once for each way of failing, not at every retry.
+        const int failure = r.ok ? 0 : (static_cast<int>(r.step[0]) << 16) + r.err;
+        if (failure != lastFailure) {
+            lastFailure = failure;
+            if (!r.ok) debugLog.line("devices file not written: %s failed, errno %d", r.step, r.err);
+        }
 #endif
-        return changed;
     }
 
     static long long nowMs() {
@@ -599,17 +650,27 @@ private:
         if (componentHandler) componentHandler->restartComponent(kParamValuesChanged);
     }
 
-    // The change to the file and memory. A host that only repeats what is saved changes nothing,
-    // and so writes nothing. Unchanged letters leave a name that they cannot show in full, from a
-    // hand-written file.
+    // The change, in memory now and in the file once the knobs have rested (flushIfDue()). A host
+    // that only repeats what is known changes nothing, and so writes nothing. Unchanged letters
+    // leave a name that they cannot show in full, from a hand-written file.
     bool updateAndNote(int channel, int k, int turned, const int (&letters)[kNameLetters]) {
-        return commit(channel, [&](Device (&all)[16]) {
-            Device &d = all[channel];
-            if (k >= 0) return recordSetting(d, k, turned);
+        std::lock_guard<std::mutex> lock(editMutex);
+        Device &d = devices[channel];
+        bool changed;
+        if (k >= 0) {
+            changed = recordSetting(d, k, turned);
+        } else {
             int before[kNameLetters];
             lettersOf(d.name, before);
-            return spellName(letters) != spellName(before) && recordName(d, spellName(letters));
-        });
+            changed = spellName(letters) != spellName(before) && recordName(d, spellName(letters));
+        }
+        if (changed) {
+            dirty |= 1u << channel;
+            editedFields[channel] |= k >= 0 ? 1u << k : kNameField;
+            ++editCount[channel];
+            saveWait.touch(nowMs());
+        }
+        return changed;
     }
 
     static StringListParameter *numbers(const TChar *title, ParamID id, const char *off,
@@ -791,8 +852,18 @@ private:
     // thread, so there is no lock. Other instances meet only through the file, which is locked.
     Device devices[16];
     bool loadPending = false;  // the file was not there when last looked for (card not mounted?)
-    unsigned dirty = 0;        // channels whose edits are not in the file yet (see commit())
-    Device pendingEdit[16];
+    // Edits are made on the control thread and written by the writer thread (flushNow()). Under
+    // editMutex: dirty (channels whose edits are not in the file yet), editCount (edits per
+    // channel, to see if one came in during a write), saveWait, and every change of `devices`.
+    std::mutex editMutex;
+    std::mutex writeMutex;  // one write at a time
+    unsigned dirty = 0;
+    unsigned long long editCount[16] = {};
+    unsigned editedFields[16] = {};  // per channel: what was edited since its last write
+#ifdef PACMIDI_DEBUG_LOG
+    int lastFailure = 0;  // under editMutex
+#endif
+    Debounce saveWait;
     std::atomic<long long> settleUntilMs {0};  // see setState()
     // Their settings again, for the audio thread, in the order of kDeviceParams; -1 if not saved.
     std::atomic<int> saved[16][kDeviceSettings];

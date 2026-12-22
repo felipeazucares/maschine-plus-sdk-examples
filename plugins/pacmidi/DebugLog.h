@@ -16,9 +16,9 @@ namespace pacmidi {
 
 constexpr int kLogLine = 160;  // longest line, with its terminating zero
 
-// A queue of `Lines` lines. line() is for one thread at a time: here the audio thread, or the host
-// thread in initialize() and setActive(), which the host does not overlap with process().
-// The other methods must not be called from the audio thread.
+// A queue of `Lines` lines. line() may be called from several threads (the audio thread, the host
+// thread, the file writer): they take turns for the few microseconds that a line takes, which is
+// fine in a debug build. The other methods must not be called from the audio thread.
 template <unsigned Lines>
 class DebugLog {
     static_assert((Lines & (Lines - 1)) == 0, "Lines must be a power of two");
@@ -31,6 +31,11 @@ public:
 
     // Never blocks and never allocates. With the queue full, the line is dropped and counted.
     __attribute__((format(printf, 2, 3))) void line(const char *format, ...) {
+        while (busy.test_and_set(std::memory_order_acquire)) {}
+        struct Release {
+            std::atomic_flag &flag;
+            ~Release() { flag.clear(std::memory_order_release); }
+        } release {busy};
         unsigned at = head.load(std::memory_order_relaxed);
         const unsigned used = at - tail.load(std::memory_order_acquire);
         // After a gap, the notice of it takes a slot too, ahead of this line.
@@ -81,6 +86,7 @@ private:
     const std::string path;
     char slot[Lines][kLogLine] {};
     std::atomic<unsigned> head {0}, tail {0}, dropped {0};  // head and tail only ever count up
+    std::atomic_flag busy;  // line()'s turn-taking
     Poller writer;  // last, so that it stops before what it reads goes
 };
 

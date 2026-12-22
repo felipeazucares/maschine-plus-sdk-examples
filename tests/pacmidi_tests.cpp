@@ -417,6 +417,52 @@ void testMountPoint()
     std::filesystem::remove_all(dir);
 }
 
+void testDebounce()
+{
+    // Writes wait for the knob to rest: each turn starts the wait again.
+    Debounce d;
+    CHECK(!d.due(1000, 500));          // nothing to write
+    d.touch(1000);
+    CHECK(!d.due(1000, 500) && !d.due(1499, 500) && d.due(1500, 500));
+    d.touch(1400);                     // turned again: the wait starts over
+    CHECK(!d.due(1500, 500) && !d.due(1899, 500) && d.due(1900, 500));
+    d.clear();
+    CHECK(!d.due(5000, 500));
+}
+
+void testMergePending()
+{
+    // Only the fields that were edited go over the file's; the rest is as the file has it
+    // (another instance may have changed it, even on the same channel).
+    Device file[16], mine[16];
+    file[0] = {"FILE", 1, 1, 1, 1};
+    file[3] = {"OTHER", 2, 2, 0, 0};
+    mine[0] = {"STALE", 9, 9, 9, 9};
+    mine[3] = {"MINE", 5, 5, 1, 1};
+    unsigned fields[16] = {};
+    fields[3] = kNameField | 1u << 1;  // the name and Patches/Bank were edited
+    mergePending(file, mine, fields);
+    CHECK(file[0].name == "FILE" && file[0].lsb == 1 && file[0].perBank == 1);
+    CHECK(file[3].name == "MINE" && file[3].perBank == 5);
+    CHECK(file[3].lsb == 2 && file[3].numbering == 0 && file[3].firstPatch == 0);
+    // Every field.
+    fields[0] = kNameField | (1u << kDeviceSettings) - 1;
+    mergePending(file, mine, fields);
+    CHECK(file[0].name == "STALE" && file[0].lsb == 9 && file[0].firstPatch == 9);
+}
+
+void testStillPending()
+{
+    // A write clears the channels it wrote, unless one was edited again while it was written.
+    const unsigned long long then[16] = {1, 4, 0, 7};
+    unsigned long long now[16] = {1, 4, 0, 7};
+    CHECK(stillPending(0b1011, 0b1011, then, now) == 0);
+    now[1] = 5;  // channel 2 turned again meanwhile
+    CHECK(stillPending(0b1011, 0b1011, then, now) == 0b0010);
+    // Edited after the snapshot, so not part of this write at all.
+    CHECK(stillPending(0b1111, 0b1011, then, now) == 0b0110);
+}
+
 void testReadCount()
 {
     FILE *f = tmpfile();
@@ -627,6 +673,9 @@ int main()
     testUpdateDevices();
     testUpdateFailure();
     testMountPoint();
+    testDebounce();
+    testMergePending();
+    testStillPending();
     testReadCount();
     testPacerGap();
     testPacerOff();
