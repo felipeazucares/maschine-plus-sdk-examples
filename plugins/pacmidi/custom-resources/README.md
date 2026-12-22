@@ -18,9 +18,12 @@ renders the actual patch, rather than taking this README's word for what changed
 
 ## What it changes
 
-One file, `Scripts/Shared/Helpers/PadModeHelper.lua`, which is shared by every Maschine+
-controller mode — not specific to the panel or to any one plug-in. Two changes from the
-built-in file, both guarded by a check for Pac-Midi being the focused plug-in:
+The pad labels come from one file, `Scripts/Shared/Helpers/PadModeHelper.lua`, which is shared by
+every Maschine+ controller mode — not specific to the panel or to any one plug-in. (The splash screen
+is described [below](#splash-screen): two more scripts and two pictures of Pac-Midi's own, and copies
+of the built-in `MaschineControllerMH1071.lua` and `WelcomeSplashPage.txt` that `install.sh` makes on
+the device.) Two changes from the built-in `PadModeHelper.lua`, both guarded by a check for Pac-Midi
+being the focused plug-in:
 
 1. Adds `PadModeHelper.isPacMidiFocused()`, which checks the focused slot's module and plug-in
    name the same way the SDK's own `PanelPage.getFocusPanel()` does, wrapped in `pcall` so a
@@ -36,13 +39,17 @@ Every other plug-in's Keyboard mode is unaffected.
 
 ## Install
 
-1. Copy the *contents* of `Custom/3.7.3/` (i.e. its `Scripts/` folder, not the `Custom/3.7.3/`
-   folder itself) onto the SD card, into `Native Instruments/Maschine Resources/Custom/3.7.3/`
-   — so the result is
-   `Native Instruments/Maschine Resources/Custom/3.7.3/Scripts/Shared/Helpers/PadModeHelper.lua`,
-   not `.../Custom/3.7.3/3.7.3/Scripts/...`. Merge if you already have an overlay there — this
-   adds one file under `Scripts/Shared/Helpers/`, so it only conflicts if you already override
-   that same file.
+Normally: do the [Pad numbers and splash screen steps of the README](../README.md#install) (EXPORT,
+`sh install.sh`, RELOAD). That installs everything below, the splash too.
+
+To install the pad numbers only, by hand:
+
+1. Copy the one file `Custom/3.7.3/Scripts/Shared/Helpers/PadModeHelper.lua` onto the SD card, so
+   that the result is
+   `Native Instruments/Maschine Resources/Custom/3.7.3/Scripts/Shared/Helpers/PadModeHelper.lua`
+   (make the folders if they are not there; not `.../Custom/3.7.3/3.7.3/Scripts/...`). The rest of
+   `Custom/3.7.3/` is the splash, which this way is left out. Merge if you already have an overlay
+   there; it only conflicts if you already override that same file.
 2. On the device: **Settings → SYSTEM → ADVANCED → Scripts** (the SDK's own docs call this
    feature "Custom Resources"; the on-device menu labels it "Scripts" — same switch-and-RELOAD
    control, confirmed on a real Maschine+), switch it on, press **RELOAD**.

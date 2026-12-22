@@ -2,7 +2,7 @@ Third-party software
 ====================
 
 This repository is under the MIT licence in LICENSE.txt. The build fetches one library, and compiles parts of it
-into the plug-ins Zacken.vst3 and Spur.vst3, the render host vst3render and the tests:
+into the plug-ins Zacken.vst3, Spur.vst3 and PacMidi.vst3, the render host vst3render and the tests:
 
   Steinberg VST3 SDK 3.8.1, tag v3.8.1_build_84 of https://github.com/steinbergmedia/vst3sdk
   (cmake/Vst3Sdk.cmake fetches it). MIT licence.
