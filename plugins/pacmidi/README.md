@@ -64,6 +64,8 @@ Pac-Midi keeps two files at the top of the card:
 - `pacmidi-devices.txt`: the settings of each channel. You can edit it by hand, with lines
   `channel=name`, `channel.lsb=off` (or 0–127), `channel.perbank=1–128`,
   `channel.numbering=program` (or `global`) and `channel.first=0` (or 1).
+  Pac-Midi keeps the file before the last save as `pacmidi-devices.txt.bak`, and uses it if the
+  file is damaged.
 - `pacmidi-pads.txt`: the pad numbers, which the overlay reads. Pac-Midi rewrites it.
 
 ## Build and install

@@ -215,19 +215,59 @@ inline bool parseSettingLine(std::string_view line, Device (&devices)[16])
 }
 
 // Reads the device names file into `devices`, one per channel. A later line wins, and of a
-// line too long for the buffer only the start is used.
-inline void readDevices(FILE *f, Device (&devices)[16])
+// line too long for the buffer only the start is used. Returns how many lines were understood:
+// 0 for a file that is empty or not ours (see loadDevicesFile()).
+inline int readDevices(FILE *f, Device (&devices)[16])
 {
     char line[128];
     bool start = true;  // `line` begins a line of the file
+    int understood = 0;
     while (fgets(line, sizeof line, f)) {
         int channel;
         std::string name;
-        if (start && !parseSettingLine(line, devices) && parseDeviceLine(line, channel, name))
-            devices[channel].name = name;
+        if (start) {
+            if (parseSettingLine(line, devices)) {
+                ++understood;
+            } else if (parseDeviceLine(line, channel, name)) {
+                devices[channel].name = name;
+                ++understood;
+            }
+        }
         start = strchr(line, '\n') != nullptr;
     }
+    return understood;
 }
+
+// The device knobs' choice indices for a channel: what is saved for it, which beats what the
+// project has. For a setting that is not saved, the default if `orDefault`, else `current`
+// (the knob as it is).
+inline void knobsFor(const Device &d, bool orDefault, const int (&current)[kDeviceSettings],
+                     int (&out)[kDeviceSettings])
+{
+    for (int k = 0; k < kDeviceSettings; ++k) {
+        const int saved = d.*kDeviceFields[k];
+        out[k] = saved >= 0 ? saved : orDefault ? kDefaults[kDeviceParams[k]] : current[k];
+    }
+}
+
+// Turning one knob: that setting only. True if it changed.
+inline bool recordSetting(Device &d, int k, int v)
+{
+    if (d.*kDeviceFields[k] == v) return false;
+    d.*kDeviceFields[k] = v;
+    return true;
+}
+
+inline bool recordName(Device &d, const std::string &name)
+{
+    if (d.name == name) return false;
+    d.name = name;
+    return true;
+}
+
+// A host may send a project's knob values back after the state was loaded: for a while after
+// that, knob turns are not taken for the user's (the file beats the project).
+inline bool settled(long long nowMs, long long untilMs) { return nowMs >= untilMs; }
 
 // The names are spelled on the device, one knob to a letter. The knobs are not saved in projects
 // (the names have their own file), so their IDs stay clear of the ones above.

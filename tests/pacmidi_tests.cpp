@@ -5,6 +5,7 @@
 // the exit status is the number of failures.
 
 #include "DebugLog.h"
+#include "DeviceStore.h"
 #include "PacMidiMap.h"
 
 #include <unistd.h>
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <initializer_list>
 #include <string>
 #include <thread>
@@ -273,6 +275,160 @@ void testSettingLines()
     CHECK(d[3].numbering == 1 && d[3].firstPatch == 1);
 }
 
+// ---- Per-channel persistence (#21) ----
+
+std::string freshDir(const char *name)
+{
+    const auto dir = std::filesystem::temp_directory_path() / (std::string("pacmidi-") + name + "-" + std::to_string(getpid()));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    return dir.string();
+}
+
+void putText(const std::string &path, const char *text)
+{
+    FILE *f = fopen(path.c_str(), "w");
+    CHECK(f);
+    if (!f) return;
+    fputs(text, f);
+    fclose(f);
+}
+
+int entryCount(const std::string &dir)
+{
+    int n = 0;
+    for (auto &e : std::filesystem::directory_iterator(dir)) { (void)e; ++n; }
+    return n;
+}
+
+void testKnobsForChannel()
+{
+    // The shown channel's knobs are its own saved settings, whatever channel 16 or the knobs
+    // themselves hold (a regression test for applying all 16 channels in turn).
+    Device d[16];
+    d[0] = {"A", 1, 3, 0, 1};
+    d[15] = {"Z", 5, 7, 1, 0};
+    const int current[kDeviceSettings] = {9, 9, 9, 9};
+    int out[kDeviceSettings];
+    knobsFor(d[0], true, current, out);
+    CHECK(out[0] == 1 && out[1] == 3 && out[2] == 0 && out[3] == 1);
+    knobsFor(d[0], false, current, out);  // what is saved beats what the project has
+    CHECK(out[0] == 1 && out[1] == 3 && out[2] == 0 && out[3] == 1);
+    // Nothing saved: the default if asked for, else the knob stays as it is.
+    const Device none;
+    knobsFor(none, true, current, out);
+    for (int k = 0; k < kDeviceSettings; ++k) CHECK(out[k] == kDefaults[kDeviceParams[k]]);
+    knobsFor(none, false, current, out);
+    for (int k = 0; k < kDeviceSettings; ++k) CHECK(out[k] == 9);
+}
+
+void testRecordSetting()
+{
+    // Turning one knob changes that setting only.
+    Device d {"X", 1, 3, 0, 1};
+    CHECK(!recordSetting(d, 0, 1));
+    CHECK(recordSetting(d, 1, 5));
+    CHECK(d.name == "X" && d.lsb == 1 && d.perBank == 5 && d.numbering == 0 && d.firstPatch == 1);
+    CHECK(recordSetting(d, 3, 0));
+    CHECK(d.lsb == 1 && d.perBank == 5 && d.numbering == 0 && d.firstPatch == 0);
+    CHECK(!recordName(d, "X") && recordName(d, "G11") && d.name == "G11");
+}
+
+void testSettleWindow()
+{
+    CHECK(!settled(1000, 1500));
+    CHECK(settled(1500, 1500));
+    CHECK(settled(2000, 1500));
+}
+
+void testLoadKeepsMemory()
+{
+    const std::string dir = freshDir("load"), path = dir + "/devices.txt";
+    Device d[16];
+    d[3] = {"KEEP", 2, -1, -1, -1};
+    // No file, an empty file and a file of nothing readable all leave what is in memory.
+    CHECK(loadDevicesFile(path, d) == Load::Missing && d[3].name == "KEEP");
+    putText(path, "");
+    CHECK(loadDevicesFile(path, d) == Load::Empty && d[3].name == "KEEP");
+    putText(path, "hello\n# nothing\n");
+    CHECK(loadDevicesFile(path, d) == Load::Empty && d[3].name == "KEEP");
+    // A damaged file falls back to the backup.
+    putText(path + ".bak", "5=BACKUP\n5.lsb=7\n");
+    CHECK(loadDevicesFile(path, d) == Load::Ok && d[4].name == "BACKUP" && d[4].lsb == 8);
+    CHECK(d[3].name.empty());  // a file that is read replaces the lot
+    // A good file wins over the backup.
+    putText(path, "1=MAIN\n");
+    CHECK(loadDevicesFile(path, d) == Load::Ok && d[0].name == "MAIN" && d[4].name.empty());
+    std::filesystem::remove_all(dir);
+}
+
+void testUpdateDevices()
+{
+    const std::string dir = freshDir("update"), path = dir + "/devices.txt";
+    const std::string lockDir = freshDir("lock"), lock = lockDir + "/lock";
+    int a = 0, b = 0;  // two "instances": their addresses make their temp files
+    Device one[16], two[16];
+    // The first write makes the file and leaves no temp file behind, nor a lock on the card.
+    auto r = updateDevices(path, lock, &a, one, [](Device(&all)[16]) { return recordSetting(all[1], 0, 4); });
+    CHECK(r.ok);
+    Device back[16];
+    CHECK(loadDevicesFile(path, back) == Load::Ok && back[1].lsb == 4);
+    CHECK(entryCount(dir) == 1 && entryCount(lockDir) == 1);
+    // Another instance, with nothing in memory, changes another channel: channel 2 is kept.
+    r = updateDevices(path, lock, &b, two, [](Device(&all)[16]) { return recordSetting(all[4], 1, 9); });
+    CHECK(r.ok);
+    CHECK(loadDevicesFile(path, back) == Load::Ok && back[1].lsb == 4 && back[4].perBank == 9);
+    // The previous file is kept as the backup, and still nothing else is left over.
+    Device old[16];
+    CHECK(loadDevicesFile(path + ".bak", old) == Load::Ok && old[1].lsb == 4 && old[4].perBank == -1);
+    CHECK(entryCount(dir) == 2);
+    // Nothing changed: nothing written.
+    const auto before = std::filesystem::last_write_time(path);
+    r = updateDevices(path, lock, &a, one, [](Device(&)[16]) { return false; });
+    CHECK(r.ok && std::filesystem::last_write_time(path) == before);
+    // An edit that was kept goes on top of the file as it is now, not over it: a change that
+    // another instance made meanwhile is not lost.
+    Device kept = {"", -1, -1, 1, -1};
+    r = updateDevices(path, lock, &a, one, [&](Device(&all)[16]) { all[1] = kept; return true; });
+    CHECK(r.ok);
+    CHECK(loadDevicesFile(path, back) == Load::Ok && back[1].numbering == 1 && back[4].perBank == 9);
+    std::filesystem::remove_all(dir);
+    std::filesystem::remove_all(lockDir);
+}
+
+void testUpdateFailure()
+{
+    // A folder that is not there: the write fails and says so, and the change stays in memory.
+    Device d[16];
+    int a = 0;
+    const auto r = updateDevices("/nonexistent-pacmidi-dir/devices.txt", "/nonexistent-pacmidi-dir/lock", &a, d,
+                                 [](Device(&all)[16]) { return recordSetting(all[0], 0, 3); });
+    CHECK(!r.ok && r.step && r.err != 0);
+    CHECK(d[0].lsb == 3);
+}
+
+void testMountPoint()
+{
+    // Only a mounted folder takes a write that is not hidden later. An ordinary folder or one that
+    // is not there is not one. (A real mount is not made here: that is checked on the device.)
+    const std::string dir = freshDir("mount");
+    CHECK(!isMountPoint(dir));
+    CHECK(!isMountPoint(dir + "/nothing"));
+    std::filesystem::remove_all(dir);
+}
+
+void testReadCount()
+{
+    FILE *f = tmpfile();
+    CHECK(f);
+    if (!f) return;
+    fputs("junk\n1=A\n1.lsb=5\n", f);
+    rewind(f);
+    Device d[16];
+    CHECK(readDevices(f, d) == 2);
+    fclose(f);
+}
+
 void testPadLabels()
 {
     // A MiniFreak counts from 1 through the banks: bank 1 starts at 1, bank 2 at 129.
@@ -464,6 +620,14 @@ int main()
     testSavedDevices();
     testSettingLines();
     testPadLabels();
+    testKnobsForChannel();
+    testRecordSetting();
+    testSettleWindow();
+    testLoadKeepsMemory();
+    testUpdateDevices();
+    testUpdateFailure();
+    testMountPoint();
+    testReadCount();
     testPacerGap();
     testPacerOff();
     testPacerChangeOnly();

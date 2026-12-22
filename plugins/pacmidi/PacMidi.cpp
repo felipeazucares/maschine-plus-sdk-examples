@@ -7,6 +7,7 @@
 // given a device name, spelled on the third page of knobs which is saved with that channel's Bank
 // LSB, Patches/Bank, Numbering and First Patch. The patch number of every note is also written
 // to a file, for the Keyboard-mode overlay in custom-resources/ to show on the pads.
+#include "DeviceStore.h"
 #include "PacMidiMap.h"
 #include "Poller.h"
 #ifdef PACMIDI_DEBUG_LOG
@@ -28,6 +29,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -53,10 +55,16 @@ constexpr const char *kVersionText = LAB_PLUGIN_VERSION;
 // Gap between the messages of one note. Some synths drop a Program Change that arrives in the
 // same instant as the Bank Select. Not yet tested on a MiniFreak: tune it there.
 constexpr long kMessageGapNs = 2'000'000;
+// After a project is loaded, the host may send its knob values back: for this long, knob turns
+// are not saved.
+constexpr long long kSettleMs = 1000;
 
 // The device of each channel: its name (#1) and settings. Shared by every project and instance.
+constexpr const char *kCardDir = "/run/media/mmcblk0p1";
 constexpr const char *kDevicesPath = "/run/media/mmcblk0p1/pacmidi-devices.txt";
-constexpr const char *kDevicesTempPath = "/run/media/mmcblk0p1/pacmidi-devices.tmp";
+// Instances lock this against each other while they change the file. Not on the card, which would
+// keep a file for it.
+constexpr const char *kDevicesLockPath = "/tmp/pacmidi-devices.lock";
 // The pad labels, read by custom-resources/.../PadModeHelper.lua. One file: the instance that
 // last changed or was switched on wins.
 constexpr const char *kPadsPath = "/run/media/mmcblk0p1/pacmidi-pads.txt";
@@ -174,9 +182,10 @@ public:
             parameters.addParameter(letter);
         }
 
-        // Now that the knobs exist: apply all 16 channels' settings so they are ready when
-        // the user switches, not just the one currently shown.
-        for (int c = 0; c < 16; ++c) applyDevice(c, true);
+        // Now that the knobs exist: what is saved for the first channel. There is one set of
+        // knobs for all channels, so only the shown channel's settings can go on them; another
+        // channel's follow when it is switched to (setParamNormalized, followChannel).
+        applyDevice(shownChannel(), false);
         showName();
         // Nothing is written until something changes or the plug-in is switched on, so that a
         // host that only loads it to look leaves the file alone.
@@ -213,7 +222,7 @@ public:
             refreshLast.store(true, std::memory_order_release);  // the numbering may have changed
         } else if (id == kBankLsb || id == kPerBank || id == kNumbering || id == kFirstPatch ||
                    (id >= kLetterFirst && id < kLetterFirst + kNameLetters)) {
-            saveDevice();
+            saveDevice(id);
         }
         return r;
     }
@@ -222,6 +231,7 @@ public:
     tresult PLUGIN_API setActive(TBool state) override {
         if (state && seq) resolveAll();
         if (state) padsWritten.store(-1, std::memory_order_relaxed);  // write the file again
+        if (state) retryDevices();
         pacer.forget();  // the synth may have changed patch since: send the next one
         return SingleComponentEffect::setActive(state);
     }
@@ -262,6 +272,8 @@ public:
         loadDevices();
         applyDevice(shownChannel(), false);
         showName();
+        // A host may now send the project's knob values back one by one: not the user's edits.
+        settleUntilMs.store(nowMs() + kSettleMs, std::memory_order_relaxed);
         refreshLast.store(true, std::memory_order_release);  // the numbering may have changed
         return kResultOk;
     }
@@ -394,14 +406,77 @@ private:
     }
 
     // Reads the file again, as another instance may have written it. Never on the audio thread,
-    // like all of the file handling here.
-    void loadDevices() {
-        FILE *f = fopen(kDevicesPath, "r");
-        if (!f) return;
-        for (Device &d : devices) d = {};
-        readDevices(f, devices);
-        fclose(f);
+    // like all of the file handling here. A file that is missing, empty or unreadable changes
+    // nothing that is known (see loadDevicesFile()). True if the file was read.
+    bool loadDevices() {
+        // Edits that could not be written yet go first, or reading would replace them.
+        if (dirty) {
+            flushDevices();
+            if (dirty) return false;
+        }
+        const Load r = loadDevicesFile(kDevicesPath, devices);
+        // Not read: perhaps the card is not mounted yet. Look again when the plug-in is switched
+        // on, and write nothing meanwhile (commit()).
+        loadPending = r != Load::Ok;
+#ifdef PACMIDI_DEBUG_LOG
+        if (r != Load::Ok) debugLog.line("devices file not read: %s", r == Load::Missing ? "missing" : "empty");
+#endif
         publish();
+        return r == Load::Ok;
+    }
+
+    // When the plug-in is switched on: write what could not be written, and read what could not
+    // be read, with what the file has beating what the project had.
+    void retryDevices() {
+        if (dirty) flushDevices();
+        if (!loadPending) return;
+        if (loadDevices()) {
+            applyDevice(shownChannel(), false);
+            showName();
+            refreshLast.store(true, std::memory_order_release);
+        }
+    }
+
+    void flushDevices() {
+        commit(-1, [](Device(&)[16]) { return false; });
+    }
+
+    // Edits the devices, in memory and in the file, as one step. `edit` says if it changed
+    // anything, and `channel` is the one it changed. What cannot be written (no card yet, or a
+    // failed write) is kept in `pendingEdit` and tried again: on top of the file as it is then,
+    // so that neither another instance's change nor a good file is lost. Nothing is written to a
+    // card that is not mounted. True if `edit` changed something.
+    template <class Edit>
+    bool commit(int channel, Edit &&edit) {
+        bool changed = false;
+        const auto all = [&](Device (&d)[16]) {
+            for (int c = 0; c < 16; ++c)
+                if (dirty & (1u << c)) d[c] = pendingEdit[c];
+            changed = edit(d);
+            return changed || dirty != 0;
+        };
+        SaveResult r;
+        if (!isMountPoint(kCardDir)) {
+            all(devices);
+            r = {false, "mount", ENODEV};
+        } else {
+            r = updateDevices(kDevicesPath, kDevicesLockPath, this, devices, all);
+        }
+        if (r.ok) {
+            dirty = 0;
+        } else if (changed && channel >= 0) {
+            dirty |= 1u << channel;
+            pendingEdit[channel] = devices[channel];
+        }
+#ifdef PACMIDI_DEBUG_LOG
+        if (!r.ok) debugLog.line("devices file not written: %s failed, errno %d", r.step, r.err);
+#endif
+        return changed;
+    }
+
+    static long long nowMs() {
+        using namespace std::chrono;
+        return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
     }
 
     // Copies the settings to where the audio thread may read them.
@@ -420,12 +495,17 @@ private:
     // Turns the device's knobs to the channel's settings. Without `orDefault`, a setting that is
     // not saved stays as it is.
     void applyDevice(int channel, bool orDefault) {
+        Device d;
+        int current[kDeviceSettings], out[kDeviceSettings];
         for (int k = 0; k < kDeviceSettings; ++k) {
-            if (!orDefault && saved[channel][k].load(std::memory_order_relaxed) < 0) continue;
+            d.*kDeviceFields[k] = saved[channel][k].load(std::memory_order_relaxed);
+            current[k] = value[kDeviceParams[k]].load(std::memory_order_relaxed);
+        }
+        knobsFor(d, orDefault, current, out);
+        for (int k = 0; k < kDeviceSettings; ++k) {
             const unsigned id = kDeviceParams[k];
-            const int v = setting(k, channel);
-            value[id].store(v, std::memory_order_relaxed);
-            SingleComponentEffect::setParamNormalized(id, normal(v, kChoices[id]));
+            value[id].store(out[k], std::memory_order_relaxed);
+            SingleComponentEffect::setParamNormalized(id, normal(out[k], kChoices[id]));
         }
     }
 
@@ -492,35 +572,44 @@ private:
         if (componentHandler) componentHandler->restartComponent(kParamValuesChanged);
     }
 
-    // A letter or one of the device's setting knobs was turned: saves all of them for the channel.
-    void saveDevice() {
-        int letters[kNameLetters], before[kNameLetters], now[kDeviceSettings];
-        for (int i = 0; i < kNameLetters; ++i)
-            letters[i] = step(getParamNormalized(kLetterFirst + i), kAlphabetSize);
+    // A letter or one of the device's setting knobs, `id`, was turned: saves that for the channel
+    // and nothing else, on top of the file as it is now (another instance may have changed it).
+    void saveDevice(ParamID id) {
         const int channel = shownChannel();
-        for (int k = 0; k < kDeviceSettings; ++k)
-            now[k] = step(getParamNormalized(kDeviceParams[k]), kChoices[kDeviceParams[k]]);
-        loadDevices();
-        Device &d = devices[channel];
-        lettersOf(d.name, before);
-        const bool renamed = spellName(letters) != spellName(before);
-        bool changed = renamed;
-        for (int k = 0; k < kDeviceSettings; ++k) changed |= now[k] != setting(k, channel);
         // While the audio thread is on another channel than the knobs, they may be showing either
         // one's settings, as when a host sends back what followChannel() reported: save nothing.
         if (channel != value[kChannel].load(std::memory_order_relaxed)) return;
-        // A host that only repeats what the knobs already show saves nothing.
-        if (!changed) return;
-        // Unchanged letters leave a name that they cannot show in full, from a hand-written file.
-        if (renamed) d.name = spellName(letters);
-        for (int k = 0; k < kDeviceSettings; ++k) d.*kDeviceFields[k] = now[k];
-        publish();
-        // Written aside and renamed, so that a power cut does not leave half a file.
-        if (FILE *f = fopen(kDevicesTempPath, "w")) {
-            const bool written = writeDevices(f, devices);
-            if (fclose(f) == 0 && written) rename(kDevicesTempPath, kDevicesPath);
+        // Just after a project was loaded, knob values coming back are the project's, not edits.
+        // The file beats the project: the knobs go back to what the file has.
+        if (!settled(nowMs(), settleUntilMs.load(std::memory_order_relaxed))) {
+            applyDevice(channel, false);
+            if (componentHandler) componentHandler->restartComponent(kParamValuesChanged);
+            return;
         }
+        int k = -1;
+        for (int i = 0; i < kDeviceSettings; ++i)
+            if (kDeviceParams[i] == id) k = i;
+        int letters[kNameLetters];
+        for (int i = 0; i < kNameLetters; ++i)
+            letters[i] = step(getParamNormalized(kLetterFirst + i), kAlphabetSize);
+        const int turned = k >= 0 ? step(getParamNormalized(id), kChoices[id]) : 0;
+        const bool changedNow = updateAndNote(channel, k, turned, letters);
+        if (!changedNow) return;
+        publish();
         if (componentHandler) componentHandler->restartComponent(kParamValuesChanged);
+    }
+
+    // The change to the file and memory. A host that only repeats what is saved changes nothing,
+    // and so writes nothing. Unchanged letters leave a name that they cannot show in full, from a
+    // hand-written file.
+    bool updateAndNote(int channel, int k, int turned, const int (&letters)[kNameLetters]) {
+        return commit(channel, [&](Device (&all)[16]) {
+            Device &d = all[channel];
+            if (k >= 0) return recordSetting(d, k, turned);
+            int before[kNameLetters];
+            lettersOf(d.name, before);
+            return spellName(letters) != spellName(before) && recordName(d, spellName(letters));
+        });
     }
 
     static StringListParameter *numbers(const TChar *title, ParamID id, const char *off,
@@ -697,7 +786,14 @@ private:
                                            kDefaults[4], kDefaults[5], kDefaults[6], kDefaults[7],
                                            kDefaults[8], kDefaults[9], kDefaults[10],
                                            kDefaults[11]};
-    Device devices[16];  // per channel; never touched by the audio thread
+    // Per channel; never touched by the audio thread. Written by setParamNormalized, setState and
+    // setActive and read by ChannelParameter::toString: all of them the host's one control
+    // thread, so there is no lock. Other instances meet only through the file, which is locked.
+    Device devices[16];
+    bool loadPending = false;  // the file was not there when last looked for (card not mounted?)
+    unsigned dirty = 0;        // channels whose edits are not in the file yet (see commit())
+    Device pendingEdit[16];
+    std::atomic<long long> settleUntilMs {0};  // see setState()
     // Their settings again, for the audio thread, in the order of kDeviceParams; -1 if not saved.
     std::atomic<int> saved[16][kDeviceSettings];
     std::atomic<int> padsWritten {-1};  // padsNow() of the pad file
